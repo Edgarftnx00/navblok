@@ -215,6 +215,16 @@ anterior conservando contador, ajustes y listas.
 - Textos claros en toda la app: bloqueador de anuncios y navegador
   sin anuncios, gratis y sin anuncios propios.
 
+### v4.2.1 — logos e íconos propios (2026-12-26)
+
+- Sitios top con el logo de cada sitio dibujado por código, y
+  anclados/favoritos con el logo real de cada página (letra de
+  respaldo si el sitio no da logo; en privado no se muestran).
+- Íconos vectoriales propios negro/dorado en todas las pantallas
+  en vez de emojis, tipografía cuidada en Registro y en toda la
+  app, y botones que ya no parten palabras (Navegador, Seguridad)
+  ni cortan el botón APAGAR.
+
 ## Lo que nunca ha hecho
 
 - No es VPN de otro país: no cambia tu IP ni tu ubicación.

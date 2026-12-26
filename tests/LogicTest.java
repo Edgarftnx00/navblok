@@ -1114,6 +1114,47 @@ public class LogicTest {
                 home.contains("aria-label='Logo NavShield Pro'")
                 && home.contains("#E3AC2E") && home.contains("#0B0B0E"));
 
+        // --- v4.2.1: logos en Sitios top y anclados con logo ---
+        check("v4.2.1 sitios top: logo de cada sitio, sin letras",
+                BrowserHomePolicy.SITE_LOGOS.length == 8
+                && home.contains("aria-label='Logo YouTube'")
+                && home.contains("aria-label='Logo Facebook'")
+                && home.contains("aria-label='Logo Instagram'")
+                && home.contains("aria-label='Logo Wikipedia'")
+                && home.contains("aria-label='Logo TikTok'")
+                && home.contains("aria-label='Logo Amazon'")
+                && home.contains("aria-label='Logo Temu'")
+                && home.contains("aria-label='Logo Spotify'")
+                && !home.contains("<span class='tile'>Y</span>"));
+        java.util.List<String[]> pinned = java.util.Arrays.asList(
+                new String[]{"Ejemplo", "https://www.ejemplo.com/pagina"},
+                new String[]{"<b>Raro</b>", "https://raro.mx/x?a=1&b=2"});
+        String homePinned = BrowserHomePolicy.homeHtml(
+                15764, 301, 42, false, 0, pinned);
+        check("v4.2.1 anclados: logo de la página con letra de respaldo",
+                homePinned.contains("Anclados")
+                && homePinned.contains(
+                        "src='https://www.ejemplo.com/favicon.ico'")
+                && homePinned.contains("onerror='this.remove()'")
+                && homePinned.contains(">E<img")
+                && !home.contains("Anclados"));
+        check("v4.2.1 anclados: título y enlace escapados",
+                homePinned.contains("&lt;b&gt;Raro&lt;/b&gt;")
+                && homePinned.contains("a=1&amp;b=2")
+                && !homePinned.contains("<b>Raro</b>"));
+        check("v4.2.1 favicon: solo http/https y dominio propio",
+                BrowserHomePolicy.faviconUrl("https://sub.sitio.mx/a/b")
+                        .equals("https://sub.sitio.mx/favicon.ico")
+                && BrowserHomePolicy.faviconUrl("http://sitio.mx")
+                        .equals("http://sitio.mx/favicon.ico")
+                && BrowserHomePolicy.faviconUrl("javascript:alert(1)")
+                        .isEmpty()
+                && BrowserHomePolicy.faviconUrl(null).isEmpty()
+                && BrowserHomePolicy.fallbackLetter("", "https://www.marca.com")
+                        .equals("M")
+                && BrowserHomePolicy.fallbackLetter("  tiktok", null)
+                        .equals("T"));
+
         System.out.println("Tests: " + pass + " pass / " + fail + " fail");
         if (fail > 0) System.exit(1);
     }
