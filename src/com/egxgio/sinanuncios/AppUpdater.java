@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * o corrupta jamás se abre en el instalador.
  */
 public final class AppUpdater {
-    static final String CURRENT_VERSION = "4.2";
+    static final String CURRENT_VERSION = "4.2.1";
     private static final String API_URL =
             "https://api.github.com/repos/Edgarftnx00/navblok/releases/latest";
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
@@ -157,7 +157,7 @@ public final class AppUpdater {
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(60000);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "NavShieldPro/4.2 (Android)");
+            conn.setRequestProperty("User-Agent", "NavShieldPro/4.2.1 (Android)");
             if (conn.getResponseCode() != 200) {
                 throw new IOException(RETRY_MESSAGE);
             }
@@ -212,7 +212,7 @@ public final class AppUpdater {
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);
         conn.setRequestProperty("Accept", "application/vnd.github+json");
-        conn.setRequestProperty("User-Agent", "NavShieldPro/4.2 (Android)");
+        conn.setRequestProperty("User-Agent", "NavShieldPro/4.2.1 (Android)");
         if (conn.getResponseCode() != 200) {
             throw new Exception("HTTP " + conn.getResponseCode());
         }

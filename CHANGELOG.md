@@ -1,5 +1,24 @@
 # Cambios
 
+## v4.2.1 (2026-12-26) — logos, íconos propios y textos sin partirse
+
+- **Sitios top con logo**: YouTube, Facebook, Instagram, Wikipedia,
+  TikTok, Amazon, Temu y Spotify muestran su logo (dibujado por
+  código) en vez de la letra.
+- **Anclados con el logo de la página**: tus favoritos aparecen en
+  la página de inicio del navegador con el logo real de cada sitio
+  (y en la lista de Favoritos); si un sitio no da logo, queda la
+  letra de respaldo. En modo privado no se muestran.
+- **Íconos propios en toda la app**: nada de emojis; íconos
+  vectoriales negro/dorado dibujados por código (trofeo, reloj,
+  pausa, escudo, barra inferior, menú, complementos y Ajustes) y
+  tipografía cuidada, también en Registro.
+- **Textos sin partirse**: Navegador y Seguridad ya no se parten en
+  dos líneas, el botón APAGAR se ve completo y ningún botón parte
+  palabras; la letra se achica sola si hace falta.
+- Misma app, mismo paquete y llave: instala encima y conserva
+  contador y ajustes. Proyecto de Edgar Giovani Escamilla (@_egxgio).
+
 ## v4.2 (2026-12-26) — nuevo nombre e interfaz de tienda
 
 Se cambió el nombre y el logo por recomendaciones: la app ahora se
