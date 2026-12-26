@@ -30,7 +30,11 @@ public class UpdateJobService extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
         if (!ListUpdater.dueWeekly(this)) return false;
-        ListUpdater.updateAsync(this, (ok, msg) -> jobFinished(params, !ok));
+        ListUpdater.updateAsync(this, (ok, msg) -> {
+            // v4.1: el widget se re-renderiza por fecha tras el trabajo.
+            EgxWidget.refresh(this);
+            jobFinished(params, !ok);
+        });
         return true; // trabajo asíncrono en curso
     }
 

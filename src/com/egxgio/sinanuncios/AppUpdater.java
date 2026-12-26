@@ -1,28 +1,50 @@
 package com.egxgio.sinanuncios;
 
 import android.content.Context;
+import android.content.pm.PackageInfo;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Revisa si hay una versión nueva de NavBLOK en GitHub Releases
  * (Edgarftnx00/navblok, API pública, sin cuenta). Nunca instala solo:
  * avisa y el usuario decide descargar e instalar.
+ *
+ * v4.1: la descarga se verifica antes de llegar al instalador
+ * (tamaño esperado de Content-Length, que el APK parsea con
+ * PackageManager, mismo paquete y versión mayor). Si algo falla,
+ * el parcial se borra y se pide reintentar: una descarga truncada
+ * o corrupta jamás se abre en el instalador.
  */
 public final class AppUpdater {
-    static final String CURRENT_VERSION = "4.0";
+    static final String CURRENT_VERSION = "4.1";
     private static final String API_URL =
             "https://api.github.com/repos/Edgarftnx00/navblok/releases/latest";
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
 
+    /** Mensaje único cuando la descarga no pasa la verificación. */
+    public static final String RETRY_MESSAGE =
+            "La descarga quedó incompleta o dañada y no se instaló. "
+                    + "Revisa tu internet y toca Reintentar.";
+
     public interface Callback {
         /** latestTag/apkUrl nulos si no hay novedad o falló la revisión. */
         void done(boolean checked, String latestTag, String apkUrl);
+    }
+
+    public interface Progress {
+        /** 0-100, o -1 si el servidor no dijo el tamaño. */
+        void percent(int percent);
     }
 
     private AppUpdater() {}
@@ -67,12 +89,130 @@ public final class AppUpdater {
         t.start();
     }
 
+    /**
+     * Verifica un APK ya descargado antes de abrir el instalador.
+     * Devuelve null si está completo y es una versión mayor de
+     * NavBLOK; si no, borra el archivo parcial y devuelve el mensaje
+     * de reintentar. expectedBytes = Content-Length (<=0 si no se sabe).
+     */
+    public static String verifyDownloadedApk(Context ctx, File apk,
+                                             long expectedBytes) {
+        String archiveVersion = null;
+        boolean parsed = false;
+        boolean samePackage = false;
+        try {
+            if (apk != null && apk.isFile()) {
+                PackageInfo info = ctx.getPackageManager()
+                        .getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+                if (info != null) {
+                    parsed = true;
+                    archiveVersion = info.versionName;
+                    samePackage = ctx.getPackageName()
+                            .equals(info.packageName);
+                    // Tampoco una versión igual/menor por versionCode,
+                    // aunque el versionName dijera otra cosa.
+                    if (samePackage) {
+                        int installedCode = ctx.getPackageManager()
+                                .getPackageInfo(ctx.getPackageName(), 0)
+                                .versionCode;
+                        if (info.versionCode <= installedCode) {
+                            archiveVersion = currentVersion(ctx);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            parsed = false;
+        }
+        long actual = apk == null ? 0 : apk.length();
+        int verdict = V3Policy.apkDownloadVerdict(expectedBytes, actual,
+                archiveVersion, currentVersion(ctx), samePackage, parsed);
+        if (verdict == V3Policy.APK_OK) return null;
+        if (apk != null) {
+            //noinspection ResultOfMethodCallIgnored
+            apk.delete();
+        }
+        return RETRY_MESSAGE;
+    }
+
+    /**
+     * Descarga el APK de actualización a caché y lo deja listo para
+     * el instalador solo si pasa verifyDownloadedApk. Descarga a un
+     * ".part" para que un parcial nunca se confunda con el APK bueno.
+     * Llamar fuera del hilo principal. Lanza IOException con
+     * RETRY_MESSAGE si la descarga quedó truncada/corrupta.
+     */
+    public static File downloadUpdate(Context ctx, String apkUrl,
+                                      Progress progress) throws IOException {
+        if (apkUrl == null
+                || !apkUrl.startsWith("https://github.com/")
+                || !apkUrl.toLowerCase(Locale.US).endsWith(".apk")) {
+            throw new IOException(RETRY_MESSAGE);
+        }
+        File part = new File(ctx.getCacheDir(), "NavBLOK.apk.part");
+        File dest = new File(ctx.getCacheDir(), "NavBLOK.apk");
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(apkUrl).openConnection();
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "NavBLOK/4.1 (Android)");
+            if (conn.getResponseCode() != 200) {
+                throw new IOException(RETRY_MESSAGE);
+            }
+            long total = conn.getContentLengthLong();
+            long done = 0;
+            int lastPercent = -2;
+            try (InputStream in = conn.getInputStream();
+                 FileOutputStream out = new FileOutputStream(part)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    done += n;
+                    if (total > 0 && done > total) {
+                        throw new IOException(RETRY_MESSAGE);
+                    }
+                    int percent = V3Policy.downloadPercent(done, total);
+                    if (progress != null && percent != lastPercent) {
+                        lastPercent = percent;
+                        progress.percent(percent);
+                    }
+                }
+                out.flush();
+            }
+            if (!V3Policy.downloadComplete(done, total)) {
+                //noinspection ResultOfMethodCallIgnored
+                part.delete();
+                throw new IOException(RETRY_MESSAGE);
+            }
+            String error = verifyDownloadedApk(ctx, part, total);
+            if (error != null) throw new IOException(error);
+            // Verificado: recién ahora toma el nombre del instalador.
+            //noinspection ResultOfMethodCallIgnored
+            dest.delete();
+            if (!part.renameTo(dest)) {
+                //noinspection ResultOfMethodCallIgnored
+                part.delete();
+                throw new IOException(RETRY_MESSAGE);
+            }
+            return dest;
+        } catch (IOException e) {
+            //noinspection ResultOfMethodCallIgnored
+            part.delete();
+            throw e;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private static String fetch(String url) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);
         conn.setRequestProperty("Accept", "application/vnd.github+json");
-        conn.setRequestProperty("User-Agent", "NavBLOK/4.0 (Android)");
+        conn.setRequestProperty("User-Agent", "NavBLOK/4.1 (Android)");
         if (conn.getResponseCode() != 200) {
             throw new Exception("HTTP " + conn.getResponseCode());
         }

@@ -3,6 +3,8 @@ package com.egxgio.sinanuncios;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -27,6 +29,7 @@ import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.WindowManager;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
@@ -43,6 +46,13 @@ import android.net.Uri;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
+import android.webkit.GeolocationPermissions;
+import android.webkit.PermissionRequest;
+import android.webkit.SslErrorHandler;
+import android.webkit.URLUtil;
+import android.webkit.WebResourceError;
+import android.webkit.WebStorage;
+import android.webkit.WebViewDatabase;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -58,6 +68,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class MainActivity extends Activity {
     private static final int REQ_VPN = 100;
@@ -119,9 +130,16 @@ public class MainActivity extends Activity {
     private Button tabLog;
     private Button tabSettings;
     // v4.0: pestañas de verdad. webView apunta siempre a la activa.
+    private static final int MAX_BROWSER_TABS = 12;
     private static final class BrowserTab {
         WebView view;
         String title = "";
+        // Bloqueados en esta pestaña/sitio actual (atómico: el
+        // interceptador corre en otro hilo y no se pierden incrementos).
+        final AtomicInteger blocked = new AtomicInteger(0);
+        String currentHost = null;
+        String pendingUrl = null; // pestaña restaurada aún sin cargar
+        boolean errorPageShown = false;
     }
     private final List<BrowserTab> browserTabs = new ArrayList<>();
     private int activeTabIndex = 0;
@@ -140,7 +158,16 @@ public class MainActivity extends Activity {
     private Button browserBackButton;
     private Button browserForwardButton;
     private ProgressBar browserProgress;
-    private int browserBlocked = 0;
+    // Bloqueados en la sesión del navegador (atómico, ver arriba).
+    private final AtomicInteger browserBlocked = new AtomicInteger(0);
+    private BrowserTab customViewTab = null;
+    private int orientationBeforeFullscreen =
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+    private Uri cameraPhotoUri = null;
+    private long lastUpdateCheckAttemptMs = 0;
+    // true mientras el proceso sigue vivo en privado (p. ej. rotación):
+    // distingue "proceso muerto en privado" de recrear la actividad.
+    private static boolean privateSessionAliveInProcess = false;
     private AlertDialog addonsDialog;
     private boolean privateMode = false;
     private int currentTab = 0;
@@ -188,6 +215,21 @@ public class MainActivity extends Activity {
             getWindow().setNavigationBarColor(Color.BLACK);
         }
         BlockList.get().load(this);
+        // v4.1 privado de verdad: si el proceso murió en modo privado,
+        // el flag quedó en true. Antes de crear ningún WebView ni
+        // mostrar nada se limpia la sesión que quedó y se apaga el flag.
+        // Si solo se recreó la actividad (rotación), el proceso sigue
+        // vivo y se sigue en privado sin borrar.
+        if (Prefs.isPrivateBrowsing(this) && !privateSessionAliveInProcess) {
+            // Primero el directorio (antes de inicializar el WebView
+            // con CookieManager/WebStorage), luego el resto.
+            deleteWebViewDataDirs();
+            clearBrowserData();
+            Prefs.setPrivateBrowsing(this, false);
+        } else if (Prefs.isPrivateBrowsing(this)) {
+            privateMode = true;
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
         setContentView(buildUi());
         UpdateJobService.schedule(this);
         if (V3Policy.updateCheckDue(Prefs.lastUpdateCheck(this),
@@ -227,8 +269,18 @@ public class MainActivity extends Activity {
         EgxWidget.refresh(this);
         lastUiState = "";
         handler.post(refresher);
-        for (BrowserTab t : browserTabs) t.view.onResume();
+        // Solo la pestaña activa se reanuda; las de fondo siguen
+        // pausadas (onPause por WebView; pauseTimers es global y
+        // pausaría también la activa, por eso no se usa).
+        BrowserTab active = activeTab();
+        if (active != null) active.view.onResume();
         refreshUpdateCard();
+        // v4.1: revisar actualización también al volver a primer plano
+        // (con la app abierta), como máximo una vez por hora.
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastUpdateCheckAttemptMs >= 60L * 60 * 1000) {
+            checkAppUpdate(false);
+        }
         // Volvió de dar el permiso de instalar: sigue solo, un toque basta.
         if (pendingUpdateAfterPermission && Build.VERSION.SDK_INT >= 26
                 && getPackageManager().canRequestPackageInstalls()) {
@@ -244,6 +296,7 @@ public class MainActivity extends Activity {
         // retrocede ni se pierde.
         Stats.flush(this);
         QueryLog.flush(this);
+        saveTabsState();
         EgxWidget.refresh(this);
         handler.removeCallbacks(refresher);
         for (BrowserTab t : browserTabs) t.view.onPause();
@@ -252,7 +305,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         // Salir de la app en modo privado: no queda rastro en el navegador.
-        if (NetPolicy.clearBrowserDataOnExit(privateMode)) clearBrowserData();
+        // En rotación (configuración) no se borra: la sesión sigue.
+        if (NetPolicy.clearBrowserDataOnExit(privateMode)
+                && !isChangingConfigurations()) {
+            clearServiceWorkersViaJs();
+            clearBrowserData();
+            Prefs.setPrivateBrowsing(this, false);
+            privateSessionAliveInProcess = false;
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
         for (BrowserTab t : browserTabs) {
             try { t.view.destroy(); } catch (Exception ignored) {}
         }
@@ -532,7 +593,12 @@ public class MainActivity extends Activity {
         styleTab(tabBrowser, tab == 1);
         styleTab(tabLog, tab == 2);
         styleTab(tabSettings, tab == 3);
-        if (tab == 3 && !appsLoaded) loadApps();
+        if (tab == 3) {
+            // v4.1: Ajustes nunca viejo en la misma sesión.
+            buildWhitelist();
+            buildDiscovered();
+            if (!appsLoaded) loadApps();
+        }
         lastUiState = "";
         refresh();
     }
@@ -601,10 +667,31 @@ public class MainActivity extends Activity {
         pauseButton = goldButton("⏸  Pausar 5 minutos");
         pauseButton.setVisibility(View.GONE);
         pauseButton.setOnClickListener(v -> {
-            sendServiceAction(AdBlockVpnService.paused
+            boolean wasPaused = AdBlockVpnService.paused;
+            // v4.1 lockdown: pausar con "bloquear sin VPN" dejaría el
+            // teléfono sin internet; se explica y no se pausa.
+            if (!wasPaused && (Prefs.isLockdownEnabled(this)
+                    || AdBlockVpnService.lockdownEnabled)) {
+                Toast.makeText(this, "Con bloqueo sin VPN activado, "
+                        + "pausar te dejaría sin internet. Apágalo en "
+                        + "Ajustes \u2192 VPN \u2192 NavBLOK.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            sendServiceAction(wasPaused
                     ? AdBlockVpnService.ACTION_RESUME
                     : AdBlockVpnService.ACTION_PAUSE);
             handler.postDelayed(this::refresh, 400);
+            // v4.1: la pausa gobierna el navegador. Al pausar (y al
+            // reanudar) se recarga la página abierta para que el sitio
+            // que se rompía se arregle solo, sin complementos que
+            // rompen mientras dura la pausa.
+            handler.postDelayed(() -> {
+                if (webView != null
+                        && NetPolicy.browserHost(webView.getUrl()) != null) {
+                    webView.reload();
+                }
+            }, 700);
         });
         root.addView(pauseButton);
 
@@ -659,6 +746,8 @@ public class MainActivity extends Activity {
         counterCard.addView(totalText);
         savingsHomeText = text("", 13, GOLD_LIGHT, true);
         savingsHomeText.setGravity(Gravity.CENTER);
+        savingsHomeText.setSingleLine(true);
+        savingsHomeText.setEllipsize(null);
         savingsHomeText.setPadding(0, dp(8), 0, 0);
         counterCard.addView(savingsHomeText);
         root.addView(counterCard);
@@ -766,15 +855,22 @@ public class MainActivity extends Activity {
                     : u.startsWith("https://") ? "🔒"
                     : u.startsWith("http://") ? "⚠" : "🔎");
         }
+        BrowserTab tabNow = activeTab();
+        int tabBlocked = tabNow == null ? 0 : tabNow.blocked.get();
         if (browserShieldText != null) {
-            String shieldTxt = "🛡 " + fmt(browserBlocked);
+            // Escudo = esta pestaña/sitio; la sesión va en el menú.
+            String shieldTxt = "🛡 " + fmt(tabBlocked);
             browserShieldText.setTextSize(
                     NumberFit.shieldTextSizeSp(shieldTxt.length()));
             browserShieldText.setText(shieldTxt);
+            browserShieldText.setContentDescription("Escudo NavBLOK: "
+                    + fmt(tabBlocked) + " bloqueados en esta pestaña, "
+                    + fmt(browserBlocked.get()) + " en la sesión");
         }
         if (browserCountText != null) {
-            browserCountText.setText("🚫 " + fmt(browserBlocked)
-                    + " anuncios bloqueados en el navegador");
+            browserCountText.setText("🚫 " + fmt(tabBlocked)
+                    + " en esta pestaña · " + fmt(browserBlocked.get())
+                    + " en la sesión del navegador");
         }
         if (browserStarButton != null) {
             boolean fav = !u.isEmpty() && Prefs.favorites(this).contains(u);
@@ -874,19 +970,94 @@ public class MainActivity extends Activity {
         return browserTabs.get(activeTabIndex);
     }
 
-    /** Crea una pestaña nueva y la deja activa. url null = inicio. */
+    /** Crea una pestaña nueva y la deja activa. url null = inicio.
+     *  Devuelve null si ya hay MAX_BROWSER_TABS (con aviso). */
     private BrowserTab newBrowserTab(String url) {
+        if (browserTabs.size() >= MAX_BROWSER_TABS) {
+            Toast.makeText(this, "Ya tienes " + MAX_BROWSER_TABS
+                    + " pestañas abiertas. Cierra una para abrir otra.",
+                    Toast.LENGTH_LONG).show();
+            return null;
+        }
         BrowserTab tab = new BrowserTab();
         tab.view = createWebView(tab);
         browserTabs.add(tab);
         switchToTab(browserTabs.size() - 1);
         if (url == null || url.isEmpty()) loadBrowserHome();
         else tab.view.loadUrl(url);
+        saveTabsState();
         return tab;
+    }
+
+    // ---------- Pestañas que sobreviven a la muerte del proceso ----------
+    // Solo pestañas normales (http/https) con su título; las privadas
+    // NUNCA se guardan ni se restauran.
+    private SharedPreferences tabsPrefs() {
+        return getSharedPreferences("navblok_tabs", MODE_PRIVATE);
+    }
+
+    private void saveTabsState() {
+        if (privateMode) return;
+        StringBuilder urls = new StringBuilder();
+        StringBuilder titles = new StringBuilder();
+        int activeSaved = 0;
+        int saved = 0;
+        for (int i = 0; i < browserTabs.size(); i++) {
+            BrowserTab t = browserTabs.get(i);
+            String url = t.view.getUrl();
+            if (url == null || NetPolicy.browserHost(url) == null) {
+                url = t.pendingUrl;
+            }
+            if (url == null || NetPolicy.browserHost(url) == null) continue;
+            if (i == activeTabIndex) activeSaved = saved;
+            if (urls.length() > 0) { urls.append('\n'); titles.append('\n'); }
+            urls.append(url.replace("\n", ""));
+            titles.append((t.title == null ? "" : t.title)
+                    .replace("\n", " ").replace("\t", " "));
+            saved++;
+        }
+        tabsPrefs().edit()
+                .putString("urls", urls.toString())
+                .putString("titles", titles.toString())
+                .putInt("active", activeSaved)
+                .apply();
+    }
+
+    /** Restaura pestañas normales guardadas. true si restauró alguna.
+     *  Solo carga la activa; las demás cargan al tocarlas. */
+    private boolean restoreSavedTabs() {
+        if (privateMode) return false;
+        String raw = tabsPrefs().getString("urls", "");
+        if (raw == null || raw.trim().isEmpty()) return false;
+        String[] urls = raw.split("\n");
+        String[] titles = tabsPrefs().getString("titles", "").split("\n", -1);
+        int restored = 0;
+        for (int i = 0; i < urls.length && restored < MAX_BROWSER_TABS; i++) {
+            String url = urls[i].trim();
+            if (NetPolicy.browserHost(url) == null) continue;
+            BrowserTab tab = new BrowserTab();
+            tab.view = createWebView(tab);
+            tab.pendingUrl = url;
+            tab.title = i < titles.length ? titles[i] : "";
+            browserTabs.add(tab);
+            restored++;
+        }
+        if (restored == 0) return false;
+        int active = tabsPrefs().getInt("active", 0);
+        if (active < 0 || active >= browserTabs.size()) active = 0;
+        switchToTab(active);
+        return true;
     }
 
     private void switchToTab(int index) {
         if (index < 0 || index >= browserTabs.size()) return;
+        // La pestaña que queda en fondo se pausa (JS/timers de esa
+        // vista); la que entra se reanuda. pauseTimers() es global a
+        // todos los WebView del proceso y no se usa.
+        BrowserTab previous = activeTab();
+        if (previous != null && previous != browserTabs.get(index)) {
+            try { previous.view.onPause(); } catch (Exception ignored) {}
+        }
         activeTabIndex = index;
         BrowserTab tab = browserTabs.get(index);
         webView = tab.view;
@@ -900,16 +1071,30 @@ public class MainActivity extends Activity {
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT));
         }
+        try { tab.view.onResume(); } catch (Exception ignored) {}
+        // Pestaña restaurada: carga recién al abrirla.
+        if (tab.pendingUrl != null && tab.view.getUrl() == null) {
+            String pending = tab.pendingUrl;
+            tab.pendingUrl = null;
+            tab.view.loadUrl(pending);
+        }
         String url = tab.view.getUrl();
+        if (url == null) url = tab.pendingUrl;
         if (urlInput != null) {
             urlInput.setText(url == null || url.equals("about:blank")
                     ? "" : url);
         }
         updateBrowserChrome(url == null ? "" : url);
+        saveTabsState();
     }
 
     private void closeBrowserTab(int index) {
         if (index < 0 || index >= browserTabs.size()) return;
+        // Si esa pestaña estaba en pantalla completa, salir primero:
+        // nunca queda una vista huérfana sobre la app.
+        if (customView != null && customViewTab == browserTabs.get(index)) {
+            hideCustomView();
+        }
         BrowserTab removed = browserTabs.remove(index);
         try {
             if (removed.view.getParent() != null) {
@@ -922,6 +1107,7 @@ public class MainActivity extends Activity {
         if (browserTabs.isEmpty()) {
             activeTabIndex = 0;
             newBrowserTab(null);
+            saveTabsState();
             return;
         }
         if (activeTabIndex >= browserTabs.size()) {
@@ -959,6 +1145,7 @@ public class MainActivity extends Activity {
             final int index = i;
             BrowserTab tab = browserTabs.get(i);
             String url = tab.view.getUrl();
+            if (url == null) url = tab.pendingUrl;
             String host = NetPolicy.browserHost(url);
             String title = tab.title == null || tab.title.isEmpty()
                     ? (host == null ? "Página de inicio" : host)
@@ -1035,24 +1222,203 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Crea el WebView de una pestaña con todo conectado (v4.0). */
+    /** ¿El bloqueador gobierna el navegador ahora? Apagado o en pausa
+     *  NO bloquea anuncios/casino/usuario (la seguridad anti-phishing
+     *  se mantiene siempre, ver shouldInterceptRequest). */
+    private boolean browserBlockingActive() {
+        return AdBlockVpnService.running && !AdBlockVpnService.paused;
+    }
+
+    // Lista de seguridad (phishing/minería) leída aparte para poder
+    // aplicarla también a la página principal y con el bloqueador
+    // apagado/en pausa, sin confundirla con la lista de anuncios.
+    // Se recarga si el archivo actualizado cambia en disco.
+    private static volatile java.util.Set<String> securityHosts = null;
+    private static volatile long securityHostsStamp = -1;
+
+    private boolean isSecurityHost(String host) {
+        if (host == null || !Prefs.securityOn(this)) return false;
+        if (V3Policy.isProtectedDomain(host)) return false;
+        if (BlockList.get().isUserAllowed(host)) return false;
+        java.io.File updated = new java.io.File(getFilesDir(),
+                BlockList.SECURITY_FILE);
+        long stamp = updated.exists() ? updated.lastModified() : 0;
+        java.util.Set<String> set = securityHosts;
+        if (set == null || stamp != securityHostsStamp) {
+            synchronized (MainActivity.class) {
+                if (securityHosts == null || stamp != securityHostsStamp) {
+                    securityHosts = loadSecurityHosts(updated);
+                    securityHostsStamp = stamp;
+                }
+                set = securityHosts;
+            }
+        }
+        String cur = host;
+        while (true) {
+            if (set.contains(cur)) return true;
+            int dot = cur.indexOf('.');
+            if (dot < 0) return false;
+            cur = cur.substring(dot + 1);
+            if (!cur.contains(".")) return set.contains(cur);
+        }
+    }
+
+    private java.util.Set<String> loadSecurityHosts(java.io.File updated) {
+        java.util.Set<String> set = new java.util.HashSet<>();
+        // Igual que el núcleo: actualizada si es usable, si no la
+        // embebida; una lista chica/corrupta no debilita la seguridad.
+        if (updated.exists() && updated.length() > 0) {
+            readSecurityLines(set, updated, false);
+        }
+        if (set.size() < 100) {
+            set.clear();
+            readSecurityLines(set, null, true);
+        }
+        return set;
+    }
+
+    private void readSecurityLines(java.util.Set<String> set,
+                                   java.io.File file, boolean asset) {
+        java.io.InputStream in = null;
+        try {
+            in = asset ? getAssets().open("security-blocklist.txt")
+                    : new java.io.FileInputStream(file);
+            java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(in, "UTF-8"));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String d = line.trim().toLowerCase(Locale.US);
+                if (d.isEmpty() || d.startsWith("#")) continue;
+                String[] parts = d.split("\\s+");
+                if (parts.length >= 2 && (parts[0].equals("0.0.0.0")
+                        || parts[0].equals("127.0.0.1"))) {
+                    d = parts[1];
+                } else {
+                    d = parts[0];
+                }
+                if (d.contains(".")) set.add(d);
+            }
+            reader.close();
+        } catch (Exception ignored) {
+            // Sin lista legible no se inventa un bloqueo de seguridad.
+        } finally {
+            if (in != null) try { in.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    /** Página de bloqueo clara (negro/dorado) con opción de volver. */
+    private WebResourceResponse blockedPageResponse(String heading,
+                                                    String host,
+                                                    String detail) {
+        String safeHost = BrowserAddons.escapeHtml(host == null ? "" : host);
+        String page = "<html><head><meta name='viewport' "
+                + "content='width=device-width, initial-scale=1'>"
+                + "</head><body style='background:#0B0B0B;color:#fff;"
+                + "font-family:sans-serif;text-align:center;"
+                + "padding:64px 28px'>"
+                + "<div style='font-size:44px'>🛡</div>"
+                + "<h1 style='color:#F2D57E'>" + heading + "</h1>"
+                + "<p style='color:#F2D57E;word-break:break-all'>"
+                + safeHost + "</p>"
+                + "<p style='color:#C9C9C9;line-height:1.55'>" + detail
+                + "</p>"
+                + "<button onclick='history.back()' style='background:#D4AF37;"
+                + "color:#000;border:0;border-radius:999px;"
+                + "padding:14px 30px;font-size:16px;font-weight:700'>"
+                + "← Volver</button>"
+                + "<p style='color:#8E8E96;font-size:13px'>Si no vuelve, "
+                + "usa el botón Atrás de NavBLOK.</p>"
+                + "</body></html>";
+        return new WebResourceResponse("text/html", "utf-8",
+                new java.io.ByteArrayInputStream(page.getBytes(
+                        java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
+    /** Error visible en español (red/SSL), nunca página en blanco. */
+    private void showBrowserError(BrowserTab tab, String url,
+                                  String heading, String detail) {
+        if (tab == null || tab.errorPageShown) return;
+        tab.errorPageShown = true;
+        String retry = "";
+        if (url != null && NetPolicy.browserHost(url) != null) {
+            String jsUrl = url.replace("\\", "\\\\").replace("'", "\\'");
+            retry = "<button onclick=\"location.href='" + jsUrl + "'\" "
+                    + "style='background:#D4AF37;color:#000;border:0;"
+                    + "border-radius:999px;padding:14px 30px;"
+                    + "font-size:16px;font-weight:700;margin:6px'>"
+                    + "↻ Reintentar</button>";
+        }
+        String page = "<html><head><meta name='viewport' "
+                + "content='width=device-width, initial-scale=1'></head>"
+                + "<body style='background:#0B0B0B;color:#fff;"
+                + "font-family:sans-serif;text-align:center;"
+                + "padding:64px 28px'>"
+                + "<div style='font-size:44px'>⚠</div>"
+                + "<h1 style='color:#F2D57E'>" + heading + "</h1>"
+                + "<p style='color:#C9C9C9;line-height:1.55'>" + detail
+                + "</p>" + retry
+                + "<button onclick='history.back()' style='background:#2A2A30;"
+                + "color:#fff;border:1px solid #34343B;border-radius:999px;"
+                + "padding:14px 30px;font-size:16px;margin:6px'>"
+                + "← Volver</button></body></html>";
+        try {
+            tab.view.loadDataWithBaseURL("about:blank", page,
+                    "text/html", "utf-8", null);
+        } catch (Exception ignored) {}
+    }
+
+    private String networkErrorDetail(int code) {
+        if (code == WebViewClient.ERROR_HOST_LOOKUP) {
+            return "No se encontró el sitio. Revisa tu internet o que "
+                    + "la dirección esté bien escrita.";
+        }
+        if (code == WebViewClient.ERROR_TIMEOUT) {
+            return "El sitio tardó demasiado en responder. "
+                    + "Revisa tu conexión e inténtalo otra vez.";
+        }
+        if (code == WebViewClient.ERROR_CONNECT
+                || code == WebViewClient.ERROR_IO) {
+            return "No se pudo conectar con el sitio. "
+                    + "Revisa tu internet e inténtalo otra vez.";
+        }
+        if (code == WebViewClient.ERROR_FAILED_SSL_HANDSHAKE) {
+            return "La conexión segura con el sitio falló. "
+                    + "No se cargó para protegerte.";
+        }
+        if (code == WebViewClient.ERROR_REDIRECT_LOOP) {
+            return "El sitio redirige en círculo y no carga.";
+        }
+        return "La página no pudo cargar. Revisa tu internet "
+                + "e inténtalo otra vez.";
+    }
+
+    /** Crea el WebView de una pestaña con todo conectado (v4.0/v4.1). */
     private WebView createWebView(final BrowserTab tab) {
         WebView view = new WebView(this);
         WebSettings ws = view.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(NetPolicy.browserSavesData(privateMode));
+        ws.setDatabaseEnabled(NetPolicy.browserSavesData(privateMode));
+        ws.setSaveFormData(false);
         ws.setLoadWithOverviewMode(true);
         ws.setUseWideViewPort(true);
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
         ws.setMediaPlaybackRequiresUserGesture(true);
-        // Pestañas de verdad: enlaces target="_blank" abren pestaña.
+        // Pestañas de verdad: enlaces target="_blank" abren pestaña,
+        // pero window.open automático sin gesto no abre nada.
         ws.setSupportMultipleWindows(true);
-        ws.setJavaScriptCanOpenWindowsAutomatically(true);
+        ws.setJavaScriptCanOpenWindowsAutomatically(false);
         if (Build.VERSION.SDK_INT >= 26) ws.setSafeBrowsingEnabled(true);
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
-        if (privateMode) ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        if (privateMode) {
+            ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
+            if (Build.VERSION.SDK_INT >= 26) {
+                view.setImportantForAutofill(
+                        View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            }
+        }
         CookieManager.getInstance().setAcceptCookie(true);
         if (Build.VERSION.SDK_INT >= 21) {
             CookieManager.getInstance().setAcceptThirdPartyCookies(view, false);
@@ -1064,6 +1430,7 @@ public class MainActivity extends Activity {
             public void onReceivedTitle(WebView v, String title) {
                 tab.title = title == null ? "" : title;
                 if (tab == activeTab()) currentPageTitle = tab.title;
+                saveTabsState();
             }
 
             @Override
@@ -1074,7 +1441,8 @@ public class MainActivity extends Activity {
                         progress >= 100 ? View.GONE : View.VISIBLE);
             }
 
-            // Pantalla completa de video (antes el botón no hacía nada).
+            // Pantalla completa de video: horizontal + pantalla
+            // encendida; al salir se restaura todo.
             @Override
             public void onShowCustomView(View custom,
                     CustomViewCallback callback) {
@@ -1084,6 +1452,12 @@ public class MainActivity extends Activity {
                 }
                 customView = custom;
                 customViewCallback = callback;
+                customViewTab = tab;
+                orientationBeforeFullscreen = getRequestedOrientation();
+                setRequestedOrientation(
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                getWindow().addFlags(
+                        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 FrameLayout decor = (FrameLayout) getWindow()
                         .getDecorView();
                 decor.addView(customView, new FrameLayout.LayoutParams(
@@ -1101,10 +1475,20 @@ public class MainActivity extends Activity {
                 hideCustomView();
             }
 
-            // target="_blank" / window.open: pestaña nueva de verdad.
+            // target="_blank" con gesto: pestaña nueva. window.open
+            // automático sin gesto: se ignora, no crea pestaña ni
+            // roba el foco. Límite de pestañas con aviso.
             @Override
             public boolean onCreateWindow(WebView v, boolean isDialog,
                     boolean isUserGesture, android.os.Message resultMsg) {
+                if (!isUserGesture) return false;
+                if (browserTabs.size() >= MAX_BROWSER_TABS) {
+                    Toast.makeText(MainActivity.this, "Ya tienes "
+                            + MAX_BROWSER_TABS + " pestañas abiertas. "
+                            + "Cierra una para abrir otra.",
+                            Toast.LENGTH_LONG).show();
+                    return false;
+                }
                 BrowserTab newTab = new BrowserTab();
                 newTab.view = createWebView(newTab);
                 browserTabs.add(newTab);
@@ -1114,6 +1498,7 @@ public class MainActivity extends Activity {
                         (WebView.WebViewTransport) resultMsg.obj;
                 transport.setWebView(newTab.view);
                 resultMsg.sendToTarget();
+                saveTabsState();
                 return true;
             }
 
@@ -1123,8 +1508,41 @@ public class MainActivity extends Activity {
                 if (index >= 0) closeBrowserTab(index);
             }
 
-            // Subir archivos (antes el botón no hacía nada): selector
-            // del sistema, sin pedir permisos de almacenamiento.
+            // Permisos web (cámara/micrófono): mensaje claro. NavBLOK
+            // no tiene esos permisos de Android, así que se niega
+            // explicándolo, nunca en silencio ni página en blanco.
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> {
+                    try { request.deny(); } catch (Exception ignored) {}
+                    if (tab == activeTab()) {
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("Permiso de la página")
+                                .setMessage("Esta página pide usar tu "
+                                        + "cámara o micrófono. NavBLOK no "
+                                        + "tiene ese permiso, así que no se "
+                                        + "lo di. La página sigue cargando "
+                                        + "sin eso.")
+                                .setPositiveButton("Entendido", null)
+                                .show();
+                    }
+                });
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin,
+                    GeolocationPermissions.Callback callback) {
+                try { callback.invoke(origin, false, false); }
+                catch (Exception ignored) {}
+                if (tab == activeTab()) {
+                    Toast.makeText(MainActivity.this,
+                            "Esta página pidió tu ubicación y no se la di.",
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+
+            // Subir archivos: selector del sistema y, si la página lo
+            // pide (capture / imagen), también la cámara.
             @Override
             public boolean onShowFileChooser(WebView v,
                     ValueCallback<Uri[]> callback,
@@ -1133,15 +1551,59 @@ public class MainActivity extends Activity {
                     fileChooserCallback.onReceiveValue(null);
                 }
                 fileChooserCallback = callback;
+                cameraPhotoUri = null;
                 try {
                     Intent intent = params.createIntent();
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    startActivityForResult(
-                            Intent.createChooser(intent, "Elige un archivo"),
-                            REQ_FILE);
+                    Intent chooser = Intent.createChooser(intent,
+                            "Elige un archivo");
+                    boolean wantsImage = params.isCaptureEnabled();
+                    if (!wantsImage && params.getAcceptTypes() != null) {
+                        for (String type : params.getAcceptTypes()) {
+                            if (type != null && (type.startsWith("image/")
+                                    || type.equals("*/*"))) {
+                                wantsImage = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (wantsImage) {
+                        Intent camera = new Intent(
+                                android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+                        if (camera.resolveActivity(getPackageManager())
+                                != null) {
+                            try {
+                                android.content.ContentValues values =
+                                        new android.content.ContentValues();
+                                values.put(android.provider.MediaStore
+                                        .Images.Media.TITLE,
+                                        "NavBLOK " + System.currentTimeMillis());
+                                values.put(android.provider.MediaStore
+                                        .Images.Media.MIME_TYPE, "image/jpeg");
+                                cameraPhotoUri = getContentResolver().insert(
+                                        android.provider.MediaStore.Images
+                                                .Media.EXTERNAL_CONTENT_URI,
+                                        values);
+                            } catch (Exception ignored) {
+                                cameraPhotoUri = null;
+                            }
+                            if (cameraPhotoUri != null) {
+                                camera.putExtra(
+                                        android.provider.MediaStore.EXTRA_OUTPUT,
+                                        cameraPhotoUri);
+                                camera.addFlags(Intent
+                                        .FLAG_GRANT_WRITE_URI_PERMISSION
+                                        | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            }
+                            chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS,
+                                    new Intent[]{camera});
+                        }
+                    }
+                    startActivityForResult(chooser, REQ_FILE);
                     return true;
                 } catch (Exception e) {
                     fileChooserCallback = null;
+                    cameraPhotoUri = null;
                     Toast.makeText(MainActivity.this,
                             "No se pudo abrir el selector de archivos",
                             Toast.LENGTH_SHORT).show();
@@ -1171,58 +1633,137 @@ public class MainActivity extends Activity {
                     WebView v, WebResourceRequest request) {
                 String url = request.getUrl().toString();
                 String host = NetPolicy.browserHost(url);
-                boolean paused = AdBlockVpnService.paused;
-                boolean inList = host != null && !paused
-                        && BlockList.get().isBlocked(host);
-                boolean casino = host != null && !paused
+                if (host == null) return null;
+                boolean mainFrame = request.isForMainFrame();
+                // Seguridad (phishing/minería) siempre, también en la
+                // página principal y con bloqueador apagado/en pausa.
+                boolean security = isSecurityHost(host);
+                // Anuncios/casino/usuario solo con el bloqueador
+                // encendido y sin pausa: APAGAR/pausa gobiernan.
+                boolean active = browserBlockingActive();
+                boolean inList = active && BlockList.get().isBlocked(host);
+                boolean casino = active
                         && BlockList.get().isCasinoBlocked(host);
-                boolean userBlocked = host != null && !paused
+                boolean userBlocked = active
                         && BlockList.get().isUserBlocked(host)
                         && !BlockList.get().isUserAllowed(host);
-                if (NetPolicy.shouldBlockBrowserRequest(
-                        url, request.isForMainFrame(), inList,
-                        paused, casino, userBlocked)) {
-                    browserBlocked++;
-                    if (host != null) {
-                        Stats.recordBlocked(MainActivity.this, host);
-                        QueryLog.record(MainActivity.this, host, true);
-                    }
-                    runOnUiThread(() -> updateBrowserChrome(
-                            webView == null ? "" : webView.getUrl()));
-                    if (request.isForMainFrame() && (casino || userBlocked)) {
-                        String heading = casino
-                                ? "Sitio de apuestas bloqueado"
-                                : "Sitio bloqueado por ti";
-                        String page = "<html><head><meta name='viewport' "
-                                + "content='width=device-width, initial-scale=1'>"
-                                + "</head><body style='background:#0B0B0B;"
-                                + "color:#fff;font-family:sans-serif;"
-                                + "text-align:center;padding:64px 28px'>"
-                                + "<div style='font-size:44px'>🛡</div>"
-                                + "<h1 style='color:#F2D57E'>" + heading
-                                + "</h1><p style='color:#C9C9C9'>"
-                                + "NavBLOK bloqueó este sitio. Si de verdad "
-                                + "quieres entrar, pausa el bloqueador "
-                                + "5 minutos en Inicio o permítelo desde "
-                                + "Registro.</p></body></html>";
-                        return new WebResourceResponse("text/html", "utf-8",
-                                new java.io.ByteArrayInputStream(
-                                        page.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-                    }
-                    return new WebResourceResponse("text/plain", "utf-8",
-                            new java.io.ByteArrayInputStream(new byte[0]));
+                // Traducir por proxy no salta un casino/bloqueado: si
+                // la página principal es el traductor envolviendo un
+                // sitio bloqueado, también se bloquea.
+                boolean translateBypass = false;
+                String wrappedHost = null;
+                if (mainFrame
+                        && host.endsWith("translate.google.com")) {
+                    try {
+                        String wrapped = Uri.parse(url)
+                                .getQueryParameter("u");
+                        wrappedHost = NetPolicy.browserHost(wrapped);
+                        translateBypass = wrappedHost != null
+                                && (isSecurityHost(wrappedHost)
+                                || (active
+                                    && (BlockList.get()
+                                            .isCasinoBlocked(wrappedHost)
+                                        || (BlockList.get()
+                                                .isUserBlocked(wrappedHost)
+                                            && !BlockList.get()
+                                                    .isUserAllowed(wrappedHost)))));
+                    } catch (Exception ignored) {}
                 }
-                return null;
+                boolean block = security || translateBypass
+                        || NetPolicy.shouldBlockBrowserRequest(
+                                url, mainFrame, inList,
+                                !active, casino, userBlocked);
+                if (!block) return null;
+                browserBlocked.incrementAndGet();
+                tab.blocked.incrementAndGet();
+                Stats.recordBlocked(MainActivity.this, host);
+                QueryLog.record(MainActivity.this, host, true);
+                runOnUiThread(() -> updateBrowserChrome(
+                        webView == null ? "" : webView.getUrl()));
+                if (mainFrame && (security || casino || userBlocked
+                        || translateBypass)) {
+                    if (security || (translateBypass
+                            && isSecurityHost(wrappedHost))) {
+                        return blockedPageResponse(
+                                "Sitio peligroso bloqueado",
+                                security ? host : wrappedHost,
+                                "NavBLOK bloqueó este sitio porque está en "
+                                        + "la lista de seguridad: puede ser "
+                                        + "una página falsa que roba "
+                                        + "contraseñas o que mina con tu "
+                                        + "teléfono. Mejor no entres.");
+                    }
+                    if (casino || translateBypass) {
+                        return blockedPageResponse(
+                                "Sitio de apuestas bloqueado",
+                                casino ? host : wrappedHost,
+                                "NavBLOK bloqueó este sitio de apuestas "
+                                        + "o casino. Si de verdad quieres "
+                                        + "entrar, pausa el bloqueador "
+                                        + "5 minutos en Inicio.");
+                    }
+                    return blockedPageResponse("Sitio bloqueado por ti",
+                            host,
+                            "Bloqueaste este sitio desde el Registro. "
+                                    + "Puedes permitirlo otra vez desde "
+                                    + "Registro o en Ajustes, en Lista "
+                                    + "blanca / Bloqueados por ti.");
+                }
+                return new WebResourceResponse("text/plain", "utf-8",
+                        new java.io.ByteArrayInputStream(new byte[0]));
+            }
+
+            @Override
+            public void onReceivedError(WebView v,
+                    WebResourceRequest request, WebResourceError error) {
+                if (request == null || !request.isForMainFrame()) return;
+                String url = request.getUrl() == null
+                        ? "" : request.getUrl().toString();
+                int code = error == null ? 0 : error.getErrorCode();
+                runOnUiThread(() -> showBrowserError(tab, url,
+                        "No se pudo cargar la página",
+                        networkErrorDetail(code)));
+            }
+
+            @Override
+            public void onReceivedSslError(WebView v,
+                    SslErrorHandler handler,
+                    android.net.http.SslError error) {
+                // Nunca se acepta un certificado malo en silencio.
+                try { handler.cancel(); } catch (Exception ignored) {}
+                String url = error == null ? "" : error.getUrl();
+                runOnUiThread(() -> showBrowserError(tab, url,
+                        "Conexión no segura",
+                        "El certificado de este sitio no es válido. "
+                                + "Podría ser una página falsa, así que "
+                                + "NavBLOK no la cargó. Si es tu banco o "
+                                + "una red social, mejor entra desde su "
+                                + "app oficial."));
             }
 
             @Override
             public void onPageStarted(WebView v, String url,
                                       android.graphics.Bitmap favicon) {
-                // Avisos de cookies fuera desde el inicio, sin destello.
-                try {
-                    v.evaluateJavascript(BrowserAddons.cookieConsentScript(
-                            Prefs.addonCookieConsent(MainActivity.this)), null);
-                } catch (Exception ignored) {}
+                tab.errorPageShown = false;
+                // Conteo por sitio: al cambiar de sitio en la pestaña,
+                // el escudo de la pestaña empieza de cero.
+                String host = NetPolicy.browserHost(url);
+                if (host != null && !host.equals(tab.currentHost)) {
+                    tab.currentHost = host;
+                    tab.blocked.set(0);
+                    if (tab == activeTab()) {
+                        runOnUiThread(() -> updateBrowserChrome(url));
+                    }
+                }
+                // Avisos de cookies fuera desde el inicio, sin destello
+                // (en pausa no: la pausa es para que el sitio se arregle).
+                if (!AdBlockVpnService.paused) {
+                    try {
+                        v.evaluateJavascript(BrowserAddons.cookieConsentScript(
+                                Prefs.addonCookieConsent(MainActivity.this)),
+                                null);
+                    } catch (Exception ignored) {}
+                }
             }
 
             @Override
@@ -1238,12 +1779,24 @@ public class MainActivity extends Activity {
                                 tab.title, url, 100));
                     }
                     applyAddonsToPage(v);
+                    saveTabsState();
                 }
                 if (tab == activeTab()) updateBrowserChrome(url);
             }
         });
         view.setDownloadListener((url, userAgent, contentDisposition,
                                      mimeType, contentLength) -> {
+            // blob:/data: no son archivos que Android pueda bajar:
+            // mensaje claro en vez de error seco.
+            if (url != null && (url.startsWith("blob:")
+                    || url.startsWith("data:"))) {
+                Toast.makeText(this, "Esa descarga es temporal y Android "
+                        + "no la puede guardar desde aquí. Prueba con el "
+                        + "botón de descargar del sitio o mantén "
+                        + "presionado el enlace.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
             try {
                 android.app.DownloadManager dm =
                         getSystemService(android.app.DownloadManager.class);
@@ -1252,25 +1805,55 @@ public class MainActivity extends Activity {
                 req.setNotificationVisibility(
                         android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                 req.setMimeType(mimeType);
+                // Con las cookies y el navegador de esta sesión, para
+                // que descargas con sesión iniciada no fallen.
+                String cookies = CookieManager.getInstance().getCookie(url);
+                if (cookies != null && !cookies.isEmpty()) {
+                    req.addRequestHeader("Cookie", cookies);
+                }
+                String ua = userAgent != null && !userAgent.isEmpty()
+                        ? userAgent : view.getSettings().getUserAgentString();
+                if (ua != null && !ua.isEmpty()) {
+                    req.addRequestHeader("User-Agent", ua);
+                }
+                String fileName = URLUtil.guessFileName(url,
+                        contentDisposition, mimeType);
+                req.setTitle(fileName);
+                req.setDescription("Descarga de NavBLOK");
+                try {
+                    req.setDestinationInExternalPublicDir(
+                            android.os.Environment.DIRECTORY_DOWNLOADS,
+                            fileName);
+                } catch (Exception ignored) {}
+                req.setAllowedOverMetered(true);
+                req.setAllowedOverRoaming(true);
                 if (dm != null) {
                     dm.enqueue(req);
-                    Toast.makeText(this, "Descargando… revisa tus notificaciones",
+                    Toast.makeText(this, privateMode
+                            ? "Descargando… el archivo queda guardado "
+                                    + "fuera del modo privado"
+                            : "Descargando… revisa tus notificaciones",
                             Toast.LENGTH_LONG).show();
                 }
             } catch (Exception ignored) {
-                Toast.makeText(this, "No se pudo descargar ese archivo",
-                        Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "No se pudo descargar ese archivo. "
+                        + "Revisa tu internet e inténtalo otra vez.",
+                        Toast.LENGTH_LONG).show();
             }
         });
         return view;
     }
 
-    /** Sale de pantalla completa y devuelve el video a la página. */
+    /** Sale de pantalla completa y restaura orientación/pantalla. */
     private void hideCustomView() {
         if (customView == null) return;
         FrameLayout decor = (FrameLayout) getWindow().getDecorView();
         decor.removeView(customView);
         customView = null;
+        customViewTab = null;
+        getWindow().clearFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setRequestedOrientation(orientationBeforeFullscreen);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_VISIBLE);
         if (customViewCallback != null) {
@@ -1304,10 +1887,12 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(dp(76), dp(40));
         shieldLp.rightMargin = dp(6);
         browserShieldText.setLayoutParams(shieldLp);
-        browserShieldText.setOnClickListener(v -> Toast.makeText(this,
-                "🛡 " + fmt(browserBlocked)
-                        + " anuncios bloqueados en el navegador",
-                Toast.LENGTH_SHORT).show());
+        browserShieldText.setOnClickListener(v -> {
+            BrowserTab t = activeTab();
+            Toast.makeText(this, "🛡 " + fmt(t == null ? 0 : t.blocked.get())
+                    + " en esta pestaña · " + fmt(browserBlocked.get())
+                    + " en la sesión", Toast.LENGTH_SHORT).show();
+        });
         topBar.addView(browserShieldText);
 
         LinearLayout addressPill = new LinearLayout(this);
@@ -1376,7 +1961,8 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         webContainer.setLayoutParams(webLp);
         root.addView(webContainer);
-        newBrowserTab(null);
+        // Pestañas normales de la sesión anterior (nunca privadas).
+        if (!restoreSavedTabs()) newBrowserTab(null);
 
         // Barra inferior compacta: atrás, adelante, inicio, favorito,
         // pestañas y menú. La página se queda con casi toda la pantalla.
@@ -1428,15 +2014,15 @@ public class MainActivity extends Activity {
                 + "border-radius:50%;background:#3A2F10;"
                 + "line-height:84px;font-size:40px'>🛡</div>"
                 + "<div style='font-size:54px;font-weight:700;"
-                + "margin:18px 0 2px'>" + fmt(browserBlocked) + "</div>"
+                + "margin:18px 0 2px'>" + fmt(browserBlocked.get()) + "</div>"
                 + "<div style='color:#B9B9C0;font-size:14px'>anuncios y "
                 + "rastreadores bloqueados en el navegador</div>"
                 + "<div style='display:inline-block;margin-top:18px;"
                 + "background:#1C1C20;border:1px solid #34343B;"
                 + "border-radius:999px;padding:10px 18px;"
                 + "color:#F2D57E;font-size:14px'>💾 "
-                + SavingsPolicy.formatData(browserBlocked)
-                + " · ⏱ " + SavingsPolicy.formatTime(browserBlocked)
+                + SavingsPolicy.formatData(browserBlocked.get())
+                + " · ⏱ " + SavingsPolicy.formatTime(browserBlocked.get())
                 + " ahorrados (estimado)</div>"
                 + "<h1 style='color:#fff;font-size:23px;margin:38px 0 6px'>"
                 + "Navegador NavBLOK</h1>"
@@ -1444,8 +2030,8 @@ public class MainActivity extends Activity {
                 + "anuncios ni rastreadores.<br>100% gratis, sin pagos.</p>"
                 + (privateMode
                     ? "<p style='color:#F2D57E'>🕶 Modo privado encendido: "
-                      + "no se guarda historial, cookies ni caché. Al salir "
-                      + "se borra todo.</p>"
+                      + "no se guarda historial. Al salir se borran "
+                      + "cookies, caché y datos de esta sesión.</p>"
                     : "")
                 + "<p style='color:#8E8E96'>Escribe arriba un sitio o lo que "
                 + "quieras buscar.</p></body></html>";
@@ -1458,7 +2044,14 @@ public class MainActivity extends Activity {
         updateBrowserChrome("");
     }
 
-    /** Borra cookies, historial, caché, formularios y almacenamiento web. */
+    /** Borra cookies, historial, caché, formularios, almacenamiento
+     *  web (localStorage/IndexedDB), contraseñas HTTP y ubicación,
+     *  en la medida que las APIs de Android/WebView permiten.
+     *  Service workers y Cache Storage no tienen API pública de
+     *  borrado: se intentan por JS en las páginas abiertas
+     *  (clearServiceWorkersViaJs) y, si el proceso murió en privado,
+     *  borrando el directorio de datos del WebView antes de crear
+     *  ninguno (deleteWebViewDataDirs). */
     private void clearBrowserData() {
         try {
             for (BrowserTab t : browserTabs) {
@@ -1466,13 +2059,72 @@ public class MainActivity extends Activity {
                 t.view.clearHistory();
                 t.view.clearFormData();
                 t.view.clearSslPreferences();
+                t.view.clearMatches();
             }
-            android.webkit.CookieManager cm =
-                    android.webkit.CookieManager.getInstance();
+            CookieManager cm = CookieManager.getInstance();
             cm.removeAllCookies(null);
+            cm.removeSessionCookies(null);
             cm.flush();
-            android.webkit.WebStorage.getInstance().deleteAllData();
+            WebStorage.getInstance().deleteAllData();
+            try {
+                WebViewDatabase.getInstance(this)
+                        .clearHttpAuthUsernamePassword();
+            } catch (Exception ignored) {}
+            try {
+                GeolocationPermissions.getInstance().clearAll();
+            } catch (Exception ignored) {}
+            if (Build.VERSION.SDK_INT >= 26) {
+                try {
+                    android.view.autofill.AutofillManager afm =
+                            getSystemService(
+                                    android.view.autofill.AutofillManager.class);
+                    if (afm != null) afm.cancel();
+                } catch (Exception ignored) {}
+            }
         } catch (Exception ignored) {}
+    }
+
+    /** Service workers + Cache Storage vía JS en cada pestaña abierta
+     *  (única vía pública). Es asíncrono: quien sale de privado espera
+     *  un momento antes de destruir las vistas. */
+    private void clearServiceWorkersViaJs() {
+        String script = "(function(){try{"
+                + "if(navigator.serviceWorker&&"
+                + "navigator.serviceWorker.getRegistrations){"
+                + "navigator.serviceWorker.getRegistrations()"
+                + ".then(function(rs){rs.forEach(function(r){"
+                + "try{r.unregister();}catch(e){}});});}"
+                + "if(window.caches&&caches.keys){caches.keys()"
+                + ".then(function(ks){ks.forEach(function(k){"
+                + "try{caches.delete(k);}catch(e){}});});}"
+                + "try{localStorage.clear();}catch(e){}"
+                + "try{sessionStorage.clear();}catch(e){}"
+                + "return 'ok';}catch(e){return 'error';}})()";
+        for (BrowserTab t : browserTabs) {
+            try { t.view.evaluateJavascript(script, null); }
+            catch (Exception ignored) {}
+        }
+    }
+
+    /** Solo al arrancar tras morir en privado y ANTES de crear ningún
+     *  WebView: borra el directorio de datos del WebView (service
+     *  workers, Cache Storage, IndexedDB que quedaron). */
+    private void deleteWebViewDataDirs() {
+        try {
+            if (Build.VERSION.SDK_INT >= 24) {
+                deleteRecursively(new java.io.File(getDataDir(),
+                        "app_webview"));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void deleteRecursively(java.io.File file) {
+        if (file == null || !file.exists()) return;
+        java.io.File[] children = file.listFiles();
+        if (children != null) {
+            for (java.io.File child : children) deleteRecursively(child);
+        }
+        try { file.delete(); } catch (Exception ignored) {}
     }
 
     private void confirmClearBrowserData() {
@@ -1484,6 +2136,7 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Borrar", (d, w) -> {
                     Prefs.clearHistory(this);
+                    clearServiceWorkersViaJs();
                     clearBrowserData();
                     loadBrowserHome();
                     Toast.makeText(this, "Datos del navegador borrados",
@@ -1492,16 +2145,8 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /**
-     * Modo privado: al entrar y al salir se limpia todo; mientras está
-     * encendido no se usa caché en disco ni almacenamiento web, así que
-     * no queda historial, cookies ni caché guardados.
-     */
-    private void setPrivateMode(boolean on) {
-        privateMode = on;
-        clearBrowserData();
-        // Cerrar todas las pestañas: nada de la sesión anterior
-        // resucita al entrar o salir del modo privado.
+    private void destroyAllTabs() {
+        if (customView != null) hideCustomView();
         for (BrowserTab t : browserTabs) {
             try {
                 if (t.view.getParent() != null) {
@@ -1513,11 +2158,54 @@ public class MainActivity extends Activity {
         }
         browserTabs.clear();
         activeTabIndex = 0;
-        newBrowserTab(null);
-        Toast.makeText(this, on
-                ? "Modo privado encendido: no se guarda nada"
-                : "Modo privado apagado: datos borrados",
-                Toast.LENGTH_LONG).show();
+    }
+
+    /**
+     * Modo privado (v4.1). Límite honesto de Android/WebView: no hay
+     * aislamiento por pestaña ni perfil separado en la misma sesión
+     * sin librerías nuevas (un solo almacén de cookies/datos por app;
+     * cambiar de directorio de datos exige reiniciar el proceso).
+     * Por eso, para minimizar el daño a las sesiones normales:
+     * al ENTRAR no se borra nada (tus sesiones normales quedan en
+     * disco y tus pestañas normales se guardan para volver), y solo
+     * al SALIR se limpia todo lo que la sesión privada pudo tocar
+     * (cookies, caché, almacenamiento, service workers). Eso puede
+     * cerrar sesiones normales abiertas antes: es el precio que
+     * impone WebView, y se avisa en el mensaje al salir.
+     * FLAG_SECURE en privado: la miniatura de Recientes sale en negro.
+     */
+    private void setPrivateMode(boolean on) {
+        if (on == privateMode) return;
+        if (on) {
+            saveTabsState(); // pestañas normales para volver después
+            privateMode = true;
+            privateSessionAliveInProcess = true;
+            Prefs.setPrivateBrowsing(this, true);
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            destroyAllTabs();
+            newBrowserTab(null);
+            Toast.makeText(this,
+                    "Modo privado encendido: no se guarda historial",
+                    Toast.LENGTH_LONG).show();
+        } else {
+            // Limpiar service workers/Cache Storage por JS y darles un
+            // momento antes de destruir las vistas privadas.
+            clearServiceWorkersViaJs();
+            handler.postDelayed(() -> {
+                destroyAllTabs();
+                clearBrowserData();
+                privateMode = false;
+                privateSessionAliveInProcess = false;
+                Prefs.setPrivateBrowsing(this, false);
+                getWindow().clearFlags(
+                        WindowManager.LayoutParams.FLAG_SECURE);
+                if (!restoreSavedTabs()) newBrowserTab(null);
+                Toast.makeText(this, "Modo privado apagado: datos "
+                        + "borrados. Puede que algún sitio te pida "
+                        + "iniciar sesión otra vez.",
+                        Toast.LENGTH_LONG).show();
+            }, 350);
+        }
     }
 
     private void openBrowserInput() {
@@ -1547,11 +2235,18 @@ public class MainActivity extends Activity {
 
     private void applyAddonsToPage(WebView view) {
         if (view == null) return;
+        // Pausa/APAGAR gobiernan: sin bloqueador activo no se esconden
+        // huecos ni se aceleran anuncios; en pausa tampoco se esconden
+        // avisos de cookies, para que el sitio roto se arregle.
+        // El modo oscuro (no bloquea nada) se respeta siempre.
+        boolean active = browserBlockingActive();
+        boolean paused = AdBlockVpnService.paused;
         try {
             view.evaluateJavascript(BrowserAddons.applyOnLoadScript(
-                    Prefs.addonDarkMode(this), Prefs.addonHideAdGaps(this),
-                    Prefs.addonFastAds(this),
-                    Prefs.addonCookieConsent(this)), null);
+                    Prefs.addonDarkMode(this),
+                    active && Prefs.addonHideAdGaps(this),
+                    active && Prefs.addonFastAds(this),
+                    !paused && Prefs.addonCookieConsent(this)), null);
         } catch (Exception ignored) {}
     }
 
@@ -1703,6 +2398,19 @@ public class MainActivity extends Activity {
 
     private void translateCurrentPage() {
         String current = webView == null ? null : webView.getUrl();
+        // Un casino/bloqueado no se salta con Traducir (proxy).
+        String host = NetPolicy.browserHost(current);
+        if (host != null && (isSecurityHost(host)
+                || (browserBlockingActive()
+                    && (BlockList.get().isCasinoBlocked(host)
+                        || (BlockList.get().isUserBlocked(host)
+                            && !BlockList.get().isUserAllowed(host)))))) {
+            Toast.makeText(this, "Ese sitio está bloqueado y no se "
+                    + "puede abrir con Traducir. Si de verdad quieres "
+                    + "entrar, pausa el bloqueador en Inicio.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
         String translated = BrowserAddons.translateUrl(current);
         if (translated == null) {
             Toast.makeText(this, "Abre primero una página para traducirla",
@@ -1739,6 +2447,7 @@ public class MainActivity extends Activity {
 
     // ---------- Actualización de la app desde GitHub ----------
     private void checkAppUpdate(final boolean manual) {
+        lastUpdateCheckAttemptMs = System.currentTimeMillis();
         if (manual) Toast.makeText(this, "Buscando actualización…",
                 Toast.LENGTH_SHORT).show();
         AppUpdater.checkAsync(this, (checked, tag, apk) -> runOnUiThread(() -> {
@@ -1860,39 +2569,23 @@ public class MainActivity extends Activity {
         setUpdateUiDownloading(true, -1);
         new Thread(() -> {
             String error = null;
+            java.io.File verifiedApk = null;
             try {
-                java.io.File dest = new java.io.File(getCacheDir(), "NavBLOK.apk");
-                java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
-                        new java.net.URL(apkUrl).openConnection();
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(60000);
-                conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("User-Agent", "NavBLOK/4.0 (Android)");
-                if (conn.getResponseCode() != 200) {
-                    throw new Exception("HTTP " + conn.getResponseCode());
+                // v4.1: AppUpdater descarga a .part y verifica tamaño,
+                // paquete y versión (verifyDownloadedApk) antes de
+                // dejar el APK listo. Ya no basta length>=100000:
+                // una descarga truncada jamás abre el instalador.
+                verifiedApk = AppUpdater.downloadUpdate(this, apkUrl,
+                        progreso -> runOnUiThread(
+                                () -> setUpdateUiDownloading(true, progreso)));
+                if (verifiedApk == null || !verifiedApk.isFile()) {
+                    error = AppUpdater.RETRY_MESSAGE;
                 }
-                long total = conn.getContentLengthLong();
-                long done = 0;
-                int lastPercent = -1;
-                try (java.io.InputStream in = conn.getInputStream();
-                     java.io.FileOutputStream out =
-                             new java.io.FileOutputStream(dest)) {
-                    byte[] buf = new byte[16384];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        out.write(buf, 0, n);
-                        done += n;
-                        int percent = V3Policy.downloadPercent(done, total);
-                        if (percent != lastPercent) {
-                            lastPercent = percent;
-                            final int fp = percent;
-                            runOnUiThread(() -> setUpdateUiDownloading(true, fp));
-                        }
-                    }
-                }
-                if (dest.length() < 100000) throw new Exception("incompleta");
             } catch (Exception e) {
-                error = "No se pudo descargar. Revisa tu internet.";
+                error = e.getMessage();
+                if (error == null || error.trim().isEmpty()) {
+                    error = AppUpdater.RETRY_MESSAGE;
+                }
             }
             final String err = error;
             runOnUiThread(() -> {
@@ -2086,6 +2779,8 @@ public class MainActivity extends Activity {
             if (undoAction != null) undoAction.run();
             undoAction = null;
             undoCard.setVisibility(View.GONE);
+            buildWhitelist();
+            buildDiscovered();
             lastUiState = "";
             refresh();
         });
@@ -2237,6 +2932,20 @@ public class MainActivity extends Activity {
         row.setOnClickListener(v -> showDomainAction(domain));
     }
 
+    /** Entradas de un conjunto que cubren al dominio (él mismo o un
+     *  padre en lista blanca/bloqueados): esas son las que anulan la
+     *  acción contraria y hay que quitarlas/ajustarlas. */
+    private List<String> coveringEntries(Set<String> entries,
+                                         String domain) {
+        List<String> covering = new ArrayList<>();
+        for (String entry : entries) {
+            if (domain.equals(entry) || domain.endsWith("." + entry)) {
+                covering.add(entry);
+            }
+        }
+        return covering;
+    }
+
     private void showDomainAction(String rawDomain) {
         String domain = Prefs.normalize(rawDomain);
         if (domain == null) return;
@@ -2262,25 +2971,80 @@ public class MainActivity extends Activity {
                     + "y sus subdominios dejarán de cargar en tus apps "
                     + "y en el navegador NavBLOK.");
             builder.setPositiveButton("Bloquear", (d, w) -> {
-                boolean wasAllowed = Prefs.whitelist(this).contains(domain);
-                if (wasAllowed) Prefs.removeWhitelist(this, domain);
+                // Si un padre está en lista blanca, esa entrada anula
+                // el bloqueo del subdominio: se quita (Deshacer la
+                // devuelve tal cual).
+                List<String> coveringAllow =
+                        coveringEntries(Prefs.whitelist(this), domain);
+                for (String entry : coveringAllow) {
+                    Prefs.removeWhitelist(this, entry);
+                }
                 Prefs.addUserBlocked(this, domain);
+                BlockList.reloadWhitelist(this);
+                boolean applies = BlockList.get().isUserBlocked(domain)
+                        && !BlockList.get().isUserAllowed(domain)
+                        && (BlockList.get().isBlocked(domain)
+                            || BlockList.get().isCasinoBlocked(domain));
+                if (!applies) {
+                    // No decir "Bloqueado" si no aplica de verdad.
+                    Prefs.removeUserBlocked(this, domain);
+                    for (String entry : coveringAllow) {
+                        Prefs.addWhitelist(this, entry);
+                    }
+                    BlockList.reloadWhitelist(this);
+                    Toast.makeText(this, "No se pudo bloquear " + domain
+                            + ": sigue permitido. Revisa la lista "
+                            + "blanca en Ajustes.",
+                            Toast.LENGTH_LONG).show();
+                    buildWhitelist();
+                    lastUiState = "";
+                    refresh();
+                    return;
+                }
                 showUndo("🚫 Bloqueado: " + domain, () -> {
                     Prefs.removeUserBlocked(this, domain);
-                    if (wasAllowed) Prefs.addWhitelist(this, domain);
+                    for (String entry : coveringAllow) {
+                        Prefs.addWhitelist(this, entry);
+                    }
+                    BlockList.reloadWhitelist(this);
                 });
             });
         } else if (offer == DomainActionPolicy.OFFER_ALLOW) {
             builder.setMessage(message + "\n\nSi lo permites, este sitio "
                     + "y sus subdominios pasarán aunque estén en las listas.");
             builder.setPositiveButton("Permitir", (d, w) -> {
-                boolean wasBlocked = Prefs.userBlocked(this).contains(domain);
+                List<String> coveringBlock =
+                        coveringEntries(Prefs.userBlocked(this), domain);
                 boolean wasAllowed = Prefs.whitelist(this).contains(domain);
-                if (wasBlocked) Prefs.removeUserBlocked(this, domain);
+                for (String entry : coveringBlock) {
+                    Prefs.removeUserBlocked(this, entry);
+                }
                 Prefs.addWhitelist(this, domain);
+                BlockList.reloadWhitelist(this);
+                boolean applies = BlockList.get().isUserAllowed(domain)
+                        && !BlockList.get().isBlocked(domain)
+                        && !BlockList.get().isCasinoBlocked(domain);
+                if (!applies) {
+                    if (!wasAllowed) Prefs.removeWhitelist(this, domain);
+                    for (String entry : coveringBlock) {
+                        Prefs.addUserBlocked(this, entry);
+                    }
+                    BlockList.reloadWhitelist(this);
+                    Toast.makeText(this, "No se pudo permitir " + domain
+                            + " del todo: una lista protegida lo "
+                            + "sigue bloqueando.",
+                            Toast.LENGTH_LONG).show();
+                    buildWhitelist();
+                    lastUiState = "";
+                    refresh();
+                    return;
+                }
                 showUndo("✓ Permitido: " + domain, () -> {
                     if (!wasAllowed) Prefs.removeWhitelist(this, domain);
-                    if (wasBlocked) Prefs.addUserBlocked(this, domain);
+                    for (String entry : coveringBlock) {
+                        Prefs.addUserBlocked(this, entry);
+                    }
+                    BlockList.reloadWhitelist(this);
                 });
             });
         } else {
@@ -2307,6 +3071,9 @@ public class MainActivity extends Activity {
             }, 12000);
         }
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+        // Ajustes al día sin recrear la actividad.
+        buildWhitelist();
+        buildDiscovered();
         lastUiState = "";
         refresh();
     }
@@ -2624,7 +3391,8 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Reiniciar", (d, w) -> {
                     Stats.reset(this);
                     QueryLog.clear(this);
-                    browserBlocked = 0;
+                    browserBlocked.set(0);
+                    for (BrowserTab t : browserTabs) t.blocked.set(0);
                     EgxWidget.refresh(this);
                     lastUiState = "";
                     refresh();
@@ -2993,7 +3761,8 @@ public class MainActivity extends Activity {
 
     // ---------- Encendido / apagado ----------
     private void onToggle() {
-        if (AdBlockVpnService.running || AdBlockVpnService.paused) {
+        if (AdBlockVpnService.running || AdBlockVpnService.paused
+                || Prefs.isWaitingForNetwork(this)) {
             sendServiceAction(AdBlockVpnService.ACTION_STOP);
             handler.postDelayed(this::refresh, 400);
         } else {
@@ -3044,6 +3813,32 @@ public class MainActivity extends Activity {
                     results = new Uri[]{data.getData()};
                 }
             }
+            // Cámara: foto guardada en la Uri que dimos, o miniatura
+            // en el extra "data" si la app de cámara no usó la Uri.
+            if (results == null && resultCode == RESULT_OK) {
+                if (cameraPhotoUri != null) {
+                    results = new Uri[]{cameraPhotoUri};
+                } else if (data != null
+                        && data.getExtras() != null
+                        && data.getExtras().get("data")
+                                instanceof android.graphics.Bitmap) {
+                    try {
+                        android.graphics.Bitmap bitmap =
+                                (android.graphics.Bitmap)
+                                        data.getExtras().get("data");
+                        String path = android.provider.MediaStore.Images
+                                .Media.insertImage(getContentResolver(),
+                                        bitmap, "NavBLOK foto", null);
+                        if (path != null) results = new Uri[]{Uri.parse(path)};
+                    } catch (Exception ignored) {}
+                }
+            }
+            if (resultCode != RESULT_OK && cameraPhotoUri != null) {
+                // Foto cancelada: no dejar la imagen vacía en galería.
+                try { getContentResolver().delete(cameraPhotoUri, null, null); }
+                catch (Exception ignored) {}
+            }
+            cameraPhotoUri = null;
             if (fileChooserCallback != null) {
                 fileChooserCallback.onReceiveValue(results);
                 fileChooserCallback = null;
@@ -3148,20 +3943,27 @@ public class MainActivity extends Activity {
         String log = currentTab == 2 ? logString() : "";
         String info = currentTab == 3 ? listInfo() : "";
         boolean privDns = on && privateDnsBypasses();
-        boolean lockdown = AdBlockVpnService.lockdownEnabled;
+        boolean waiting = Prefs.isWaitingForNetwork(this) && !on && !paused;
+        boolean lockdown = Prefs.isLockdownEnabled(this)
+                || AdBlockVpnService.lockdownEnabled;
         PowerManager pm = getSystemService(PowerManager.class);
         boolean battOk = pm == null || pm.isIgnoringBatteryOptimizations(getPackageName());
         String state = on + "|" + paused + "|" + today + "|" + week + "|" + total
                 + "|" + top + "|" + log + "|" + info
                 + "|" + Prefs.whitelist(this).hashCode()
                 + "|" + Prefs.userBlocked(this).hashCode()
-                + "|" + privDns + "|" + lockdown + "|" + battOk + "|" + currentTab;
+                + "|" + Prefs.candidates(this).hashCode()
+                + "|" + Prefs.learned(this).hashCode()
+                + "|" + privDns + "|" + lockdown + "|" + waiting
+                + "|" + battOk + "|" + currentTab;
         if (state.equals(lastUiState)) return;
         lastUiState = state;
 
         // Estado con color claro: verde bloqueando, ámbar pausa, gris apagado.
-        int stateColor = paused ? AMBER : (on ? GREEN : GRAY_TEXT);
-        statusText.setText(paused ? "En pausa · vuelve solo en 5 minutos"
+        int stateColor = (paused || waiting) ? AMBER
+                : (on ? GREEN : GRAY_TEXT);
+        statusText.setText(waiting ? "Esperando red…"
+                : paused ? "En pausa · vuelve solo en 5 minutos"
                 : (on ? "Bloqueando" : "Apagado"));
         statusText.setTextColor(Color.WHITE);
         statusDot.setTextColor(stateColor);
@@ -3170,42 +3972,74 @@ public class MainActivity extends Activity {
 
         // Botón principal: dorado brillante encendido, ámbar en pausa,
         // oscuro con anillo dorado apagado.
-        toggleButton.setText(on || paused ? "APAGAR" : "ENCENDER");
+        // Esperando red: el botón cancela, no ofrece ENCENDER confuso.
+        toggleButton.setText(waiting ? "CANCELAR"
+                : (on || paused ? "APAGAR" : "ENCENDER"));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(paused ? AMBER : (on ? GOLD : SURFACE_2));
+        bg.setColor((paused || waiting) ? AMBER : (on ? GOLD : SURFACE_2));
         bg.setShape(GradientDrawable.OVAL);
-        bg.setStroke(dp(2), on || paused ? GOLD_LIGHT : GOLD);
+        bg.setStroke(dp(2), on || paused || waiting ? GOLD_LIGHT : GOLD);
         GradientDrawable toggleMask = new GradientDrawable();
         toggleMask.setShape(GradientDrawable.OVAL);
         toggleMask.setColor(Color.WHITE);
         toggleButton.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(Color.parseColor("#44000000")), bg, toggleMask));
-        toggleButton.setTextColor(on || paused ? Color.BLACK : GOLD_LIGHT);
-        toggleButton.setContentDescription(on || paused
-                ? "Apagar el bloqueador" : "Encender el bloqueador");
+        toggleButton.setTextColor(on || paused || waiting
+                ? Color.BLACK : GOLD_LIGHT);
+        toggleButton.setContentDescription(waiting
+                ? "Cancelar la espera de red"
+                : on || paused ? "Apagar el bloqueador"
+                : "Encender el bloqueador");
         GradientDrawable ring = new GradientDrawable();
         ring.setShape(GradientDrawable.OVAL);
         ring.setColor(Color.TRANSPARENT);
-        ring.setStroke(dp(2), paused ? AMBER
+        ring.setStroke(dp(2), (paused || waiting) ? AMBER
                 : (on ? Color.parseColor("#7A5F14")
                       : Color.parseColor("#4A3F1D")));
         toggleRing.setBackground(ring);
-        toggleHint.setText(paused
+        toggleHint.setText(waiting
+                ? "Esperando red… se enciende solo cuando vuelva. "
+                        + "Toca CANCELAR para detenerlo."
+                : paused
                 ? "Está en pausa, se reanuda solo en 5 minutos"
-                : (on ? "Tus apps están protegidas de anuncios"
+                : (on && lockdown
+                      ? "Con bloqueo sin VPN activado, pausar te "
+                                + "dejaría sin internet"
+                      : on ? "Tus apps están protegidas de anuncios"
                       : "Toca el botón para empezar a bloquear"));
         pauseButton.setVisibility(on || paused ? View.VISIBLE : View.GONE);
         pauseButton.setText(paused ? "▶  Reanudar" : "⏸  Pausar 5 minutos");
+        // Lockdown: Pausar deshabilitado con explicación (arriba y en
+        // la tarjeta de aviso); Reanudar sí se permite.
+        boolean pauseBlockedByLockdown = lockdown && !paused;
+        pauseButton.setEnabled(!pauseBlockedByLockdown);
+        pauseButton.setAlpha(pauseBlockedByLockdown ? 0.45f : 1f);
+        if (pauseBlockedByLockdown) {
+            pauseButton.setContentDescription("Pausar no disponible: "
+                    + "con bloqueo sin VPN activado, pausar te dejaría "
+                    + "sin internet");
+        }
         setHeroNumber(todayText, today);
         totalText.setText("En total: " + fmt(total));
         if (savingsHomeText != null) {
-            savingsHomeText.setText("💾 " + SavingsPolicy.formatData(total)
+            String savingsLine = "💾 " + SavingsPolicy.formatData(total)
                     + " y ⏱ " + SavingsPolicy.formatTime(total)
-                    + " ahorrados (estimado)");
+                    + " ahorrados (estimado)";
+            // Tamaño por longitud (como NumberFit): con 15,764 /
+            // 100,000 / 1,000,000 la línea se ve completa, sin corte.
+            savingsHomeText.setTextSize(savingsLine.length() <= 36 ? 13
+                    : savingsLine.length() <= 44 ? 12 : 11);
+            savingsHomeText.setText(savingsLine);
         }
         if (savingsDataText != null) {
-            savingsDataText.setText(SavingsPolicy.formatData(total));
-            savingsTimeText.setText(SavingsPolicy.formatTime(total));
+            String data = SavingsPolicy.formatData(total);
+            String time = SavingsPolicy.formatTime(total);
+            savingsDataText.setTextSize(Math.min(24,
+                    NumberFit.statTextSizeSp(data.length())));
+            savingsDataText.setText(data);
+            savingsTimeText.setTextSize(Math.min(24,
+                    NumberFit.statTextSizeSp(time.length())));
+            savingsTimeText.setText(time);
         }
         if (lockdown) {
             warnText.setText("⚠ Tienes activo \u201cBloquear conexiones sin VPN\u201d. "
@@ -3228,6 +4062,12 @@ public class MainActivity extends Activity {
         setStatNumber(statTotal, total);
         buildTopRows();
         if (currentTab == 2) buildLogRows();
-        if (currentTab == 3) listInfoText.setText(info);
+        if (currentTab == 3) {
+            listInfoText.setText(info);
+            // Lista blanca / Bloqueados por ti / Descubiertos al día
+            // en la misma sesión (el estado incluye sus hashes).
+            buildWhitelist();
+            buildDiscovered();
+        }
     }
 }

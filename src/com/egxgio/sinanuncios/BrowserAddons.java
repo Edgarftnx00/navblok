@@ -90,11 +90,16 @@ final class BrowserAddons {
 
 
     /**
-     * Quitar avisos de cookies (v4.0): esconde los banners de
-     * consentimiento conocidos y los avisos flotantes que hablan de
-     * cookies con botones de aceptar/rechazar. Solo esconde: nunca
-     * pulsa Aceptar por el usuario ni toca el resto de la página.
-     * Reversible: apagarlo restaura lo escondido y quita el vigilante.
+     * Quitar avisos de cookies (v4.0, corregido v4.1): esconde los
+     * banners de consentimiento conocidos y los avisos flotantes que
+     * hablan de cookies con botones de aceptar/rechazar. Solo esconde:
+     * NUNCA pulsa Aceptar (ni ningún botón) por el usuario.
+     * Reversible de verdad: apagarlo restaura lo escondido, quita las
+     * marcas __navblokCookieHidden y devuelve el overflow original,
+     * así volver a encenderlo en la misma página esconde otra vez.
+     * No esconde modales legítimos: si hay campo de contraseña/correo,
+     * texto de iniciar sesión, o es un diálogo centrado (role=dialog /
+     * aria-modal) sin pinta clara de banner de cookies, se respeta.
      */
     static String cookieConsentScript(boolean on) {
         if (!on) {
@@ -102,11 +107,18 @@ final class BrowserAddons {
                     + "if(st){if(st.obs)st.obs.disconnect();"
                     + "if(st.timer)clearInterval(st.timer);"
                     + "if(st.restore)st.restore();"
+                    + "try{document.documentElement.style.overflow="
+                    + "st.htmlOverflow||'';}catch(e){}"
+                    + "try{if(document.body)document.body.style.overflow="
+                    + "st.bodyOverflow||'';}catch(e){}"
                     + "window.__navblokCookies=null;}"
                     + "var old=document.getElementById('navblok-cookies');"
                     + "if(old)old.remove();"
                     + "return 'off';}catch(e){return 'error';}})()";
         }
+        // Solo selectores de banners conocidos; nada amplio tipo
+        // [aria-label*='cookie'] que pudiera tapar botones o modales
+        // legítimos de privacidad que el usuario abrió a propósito.
         String css = "#onetrust-banner-sdk,#onetrust-consent-sdk,"
                 + ".onetrust-pc-dark-filter,#qc-cmp2-container,"
                 + ".qc-cmp2-container,.fc-consent-root,#didomi-host,"
@@ -116,18 +128,30 @@ final class BrowserAddons {
                 + "#gdpr-banner,.gdpr-banner,#consent-banner,"
                 + ".consent-banner,[id*='cookie-consent'],"
                 + "[class*='cookie-consent'],[id*='consent-banner'],"
-                + "[class*='consent-banner'],[aria-label*='cookie' i]"
+                + "[class*='consent-banner']"
                 + "{display:none!important}";
         String style = styleScript("navblok-cookies", css);
         String watcher = "(function(){try{"
-            + "if(window.__navblokCookies)return 'on';"
+            + "if(window.__navblokCookies){"
+            + "if(window.__navblokCookies.sweep)"
+            + "window.__navblokCookies.sweep();return 'on';}"
             + "var hidden=[];"
+            + "var htmlOverflow=document.documentElement.style.overflow||'';"
+            + "var bodyOverflow=(document.body"
+            + "?document.body.style.overflow:'')||'';"
             + "function restore(){for(var i=0;i<hidden.length;i++){try{"
-            + "hidden[i].el.style.display=hidden[i].display;}catch(e){}}"
+            + "hidden[i].el.style.display=hidden[i].display;"
+            + "delete hidden[i].el.__navblokCookieHidden;}catch(e){}}"
             + "hidden=[];}"
-            + "var WORDS=/(cookie|cookies|consentimiento|consent)/i;"
-            + "var ACT=/(aceptar|accept|rechazar|reject|permitir|allow|"
-            + "configurar|preferences|privacidad|privacy)/i;"
+            + "var WORDS=/(cookie|cookies|consentimiento)/i;"
+            // Acción típica de banner; 'privacidad'/'configurar' a
+            // secas no bastan (podría ser un modal legítimo).
+            + "var ACT=/(aceptar|accept|rechazar|reject|allow all|"
+            + "accept all|aceptar todo|solo necesarias|necessary only|"
+            + "permitir cookies|allow cookies|gestionar cookies|"
+            + "manage cookies)/i;"
+            + "var LOGIN=/(iniciar sesi|sign in|log ?in|contrase|"
+            + "password|crear cuenta|create account)/i;"
             + "function looksLikeBanner(el){try{"
             + "var cs=window.getComputedStyle(el);"
             + "if(cs.display==='none'||cs.visibility==='hidden')return false;"
@@ -135,11 +159,29 @@ final class BrowserAddons {
             + "&&cs.position!=='absolute')return false;"
             + "var r=el.getBoundingClientRect();"
             + "if(r.width<200||r.height<40)return false;"
-            + "if(r.height>window.innerHeight*0.65)return false;"
+            + "if(r.height>window.innerHeight*0.55)return false;"
+            // Banner típico: pegado arriba/abajo o casi todo el ancho.
+            // Un modal centrado legítimo no cumple esto.
+            + "var atEdge=r.top<=8"
+            + "||r.bottom>=window.innerHeight-8"
+            + "||r.width>=window.innerWidth*0.92;"
+            + "if(!atEdge)return false;"
+            // Nunca tocar login/registro ni diálogos modales.
+            + "if(el.querySelector('input[type=password],"
+            + "input[type=email],input[type=tel]'))return false;"
+            + "var role=(el.getAttribute&&el.getAttribute('role'))||'';"
+            + "var modal=(el.getAttribute"
+            + "&&el.getAttribute('aria-modal'))==='true';"
+            + "var ident=((el.id||'')+' '+(el.className||'')).toLowerCase();"
+            + "var cookieIdent=/(cookie|consent|gdpr)/.test(ident);"
+            + "if((role==='dialog'||role==='alertdialog'||modal)"
+            + "&&!cookieIdent)return false;"
             + "var t=(el.innerText||el.textContent||'').slice(0,900);"
-            + "if(t.length<20||!WORDS.test(t)||!ACT.test(t))return false;"
+            + "if(t.length<20||t.length>750)return false;"
+            + "if(!WORDS.test(t)||!ACT.test(t))return false;"
+            + "if(LOGIN.test(t))return false;"
             + "var btns=el.querySelectorAll('button,a,[role=button]');"
-            + "return btns.length>0;}catch(e){return false;}}"
+            + "return btns.length>0&&btns.length<=8;}catch(e){return false;}}"
             + "var lastSweep=0;"
             + "function sweep(){try{var now=Date.now();"
             + "if(now-lastSweep<300)return;lastSweep=now;"
@@ -152,8 +194,15 @@ final class BrowserAddons {
             + "el.__navblokCookieHidden=true;"
             + "el.style.setProperty('display','none','important');"
             + "hid=true;}}"
+            // Banner conocido escondido por CSS: también liberar el
+            // scroll que el banner había bloqueado.
+            + "try{if(document.querySelector('#onetrust-banner-sdk,"
+            + "#CybotCookiebotDialog,#didomi-host,.fc-consent-root,"
+            + "#qc-cmp2-container,.cookie-banner,#cookie-banner,"
+            + ".cc-window'))hid=true;}catch(e){}"
             + "if(hid){try{document.documentElement.style.overflow='auto';"
-            + "document.body.style.overflow='auto';}catch(e){}}"
+            + "if(document.body)document.body.style.overflow='auto';"
+            + "}catch(e){}}"
             + "}catch(e){}}"
             + "sweep();"
             + "var obs=null;"
@@ -162,7 +211,9 @@ final class BrowserAddons {
             + "{childList:true,subtree:true});}catch(e){}"
             + "var timer=setInterval(sweep,1500);"
             + "setTimeout(function(){clearInterval(timer);},20000);"
-            + "window.__navblokCookies={obs:obs,timer:timer,restore:restore};"
+            + "window.__navblokCookies={obs:obs,timer:timer,"
+            + "restore:restore,sweep:sweep,"
+            + "htmlOverflow:htmlOverflow,bodyOverflow:bodyOverflow};"
             + "return 'on';}catch(e){return 'error';}})()";
         return style + ";" + watcher;
     }

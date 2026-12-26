@@ -6,12 +6,33 @@ import android.content.Intent;
 import android.net.VpnService;
 import android.os.Build;
 
-/** Enciende el bloqueador al reiniciar, si Edgar lo activó y el permiso VPN ya existe. */
+/**
+ * Enciende el bloqueador al reiniciar, solo si Edgar activó el
+ * arranque automático, el permiso VPN ya existe y el estado deseado
+ * lo pide. v4.1: antes arrancaba aunque el usuario lo hubiera
+ * apagado antes de reiniciar o estuviera en pausa vigente.
+ * - Deseado APAGADO: no arrancar.
+ * - Pausa vigente: no arrancar (la pausa se respeta tras reinicio).
+ * - Pausa vencida o deseado ENCENDIDO: arrancar.
+ * Nota: si la pausa sigue vigente al reiniciar, nadie reanuda solo
+ * al vencer (no hay servicio vivo ni alarma); se reanuda al abrir
+ * la app o tocar ENCENDER. Arrancar el servicio "en pausa" solo
+ * para eso contradiría respetar la pausa sin tocar el túnel.
+ */
 public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null || !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
         if (!Prefs.autoStart(context)) return;
+        int restore = NetPolicy.restoreAction(
+                Prefs.desiredState(context), Prefs.pauseUntil(context),
+                System.currentTimeMillis());
+        if (restore != NetPolicy.DESIRED_ON) {
+            // Apagado o pausa vigente: no arrancar y no dejar un
+            // "esperando red" viejo publicado de antes del reinicio.
+            Prefs.setWaitingForNetwork(context, false);
+            return;
+        }
         // Sin permiso VPN concedido no se puede arrancar en silencio.
         if (VpnService.prepare(context) != null) return;
         Intent start = new Intent(context, AdBlockVpnService.class)

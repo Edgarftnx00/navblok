@@ -21,6 +21,11 @@ import java.util.Set;
 public final class BlockList {
     private static final BlockList INSTANCE = new BlockList();
     public static final String UPDATED_FILE = "blocklist-updated.txt";
+    // v4.1: la lista ligera descargada vive en su propio archivo.
+    // Antes la semanal con bloqueo completo apagado escribía la
+    // ligera encima del archivo grande, y al volver a encender el
+    // completo la lista "grande" ya era la chica.
+    public static final String LIGHT_UPDATED_FILE = "blocklist-light-updated.txt";
     public static final String SECURITY_FILE = "security-updated.txt";
     public static final String CASINO_FILE = "casino-updated.txt";
 
@@ -28,6 +33,7 @@ public final class BlockList {
     private volatile Set<String> securityDomains = Collections.emptySet();
     private volatile Set<String> casinoDomains = Collections.emptySet();
     private volatile boolean securityLoaded = false;
+    private volatile boolean casinoLoaded = false;
     private volatile boolean securityEnabled = true;
     private volatile boolean antiBypassEnabled = true;
     private volatile Set<String> userWhitelist = Collections.emptySet();
@@ -52,10 +58,19 @@ public final class BlockList {
     }
 
     public synchronized void load(Context ctx) {
+        // Caché en memoria: la pantalla de Ajustes llama load() cada
+        // segundo al refrescar; ya cargado, esto no relee disco ni
+        // casino/seguridad. Los cambios de ajustes llegan por
+        // reloadWhitelist() desde Prefs y las listas nuevas por
+        // reload() desde ListUpdater, que invalidan la caché.
+        if (loaded && !domains.isEmpty()) {
+            loadSecurity(ctx);
+            loadCasino(ctx);
+            return;
+        }
         reloadWhitelist(ctx);
         loadSecurity(ctx);
         loadCasino(ctx);
-        if (loaded && !domains.isEmpty()) return;
         domains = loadMerged(ctx);
         loaded = true;
     }
@@ -71,11 +86,16 @@ public final class BlockList {
         securityLoaded = true;
     }
 
-    /** Casinos conocidos: semilla embebida + lista descargada si existe. */
+    /** Casinos conocidos: semilla embebida + lista descargada si existe.
+     *  Una sola vez por proceso (antes se releía de disco en cada
+     *  load(), o sea cada segundo en Ajustes); reload() la refresca
+     *  tras actualizar listas. */
     public synchronized void loadCasino(Context ctx) {
+        if (casinoLoaded) return;
         Set<String> set = new HashSet<>(readAsset(ctx, "casino-blocklist.txt"));
         set.addAll(readFile(ctx, CASINO_FILE));
         casinoDomains = set;
+        casinoLoaded = true;
     }
 
     public int casinoSize() { return casinoDomains.size(); }
@@ -86,13 +106,25 @@ public final class BlockList {
         return securityDomains.size();
     }
 
-    /** Recarga tras actualizar listas en línea. */
+    /** Recarga tras actualizar listas en línea: invalida las cachés
+     *  de casino/seguridad para que lean los archivos nuevos. */
     public synchronized void reload(Context ctx) {
+        reloadWhitelist(ctx);
         domains = loadMerged(ctx);
         securityLoaded = false;
+        casinoLoaded = false;
         loadSecurity(ctx);
         loadCasino(ctx);
         loaded = true;
+    }
+
+    /** Embebida completa (base + suplementarias), para medir la
+     *  unión real que queda activa al aceptar una actualización. */
+    static Set<String> embeddedDomains(Context ctx) {
+        Set<String> set = new HashSet<>(readAsset(ctx, "blocklist.txt"));
+        set.addAll(readAsset(ctx, "extra-blocklist.txt"));
+        set.addAll(readAsset(ctx, "navblok-blocklist.txt"));
+        return set;
     }
 
     /**
@@ -101,24 +133,23 @@ public final class BlockList {
      * embebida + actualizada útil + suplementaria, nunca menor.
      */
     private Set<String> loadMerged(Context ctx) {
-        Set<String> embedded = readAsset(ctx, "blocklist.txt");
-        Set<String> merged = new HashSet<>(embedded);
-        merged.addAll(readAsset(ctx, "extra-blocklist.txt"));
-        merged.addAll(readAsset(ctx, "navblok-blocklist.txt"));
-        // v3.7: con Bloqueo completo apagado se usa SOLO la lista
-        // ligera embebida, al instante. Antes apagarlo no hacía nada
-        // porque la lista grande descargada seguía cargándose igual.
-        if (!Prefs.fullBlockOn(ctx)) {
-            source = "ligera embebida (bloqueo completo apagado)";
-            return merged;
-        }
-        Set<String> updated = readUpdated(ctx);
-        if (NetPolicy.updatedListUsable(updated.size(), embedded.size())) {
+        Set<String> merged = embeddedDomains(ctx);
+        // Con Bloqueo completo apagado se usa la ligera (embebida +
+        // ligera descargada en su propio archivo), al instante y sin
+        // tocar jamás el archivo grande. Con completo encendido, la
+        // unión embebida + grande descargada: nunca menor que la
+        // embebida buena, aunque la descargada venga chica/corrupta.
+        boolean full = Prefs.fullBlockOn(ctx);
+        Set<String> updated = readFile(ctx, full ? UPDATED_FILE : LIGHT_UPDATED_FILE);
+        if (NetPolicy.updatedListUsable(updated.size(), merged.size())) {
             merged.addAll(updated);
-            source = "embebida + actualizada";
+            source = full ? "embebida + actualizada"
+                    : "ligera embebida + ligera actualizada";
         } else {
-            source = updated.isEmpty() ? "embebida"
-                    : "embebida (actualizada descartada por chica)";
+            source = full
+                    ? (updated.isEmpty() ? "embebida"
+                            : "embebida (actualizada descartada por chica)")
+                    : "ligera embebida (bloqueo completo apagado)";
         }
         return merged;
     }
@@ -131,10 +162,6 @@ public final class BlockList {
         INSTANCE.securityEnabled = Prefs.securityOn(ctx);
         INSTANCE.antiBypassEnabled = Prefs.antiBypassOn(ctx);
         INSTANCE.learned = Prefs.learned(ctx);
-    }
-
-    private Set<String> readUpdated(Context ctx) {
-        return readFile(ctx, UPDATED_FILE);
     }
 
     private Set<String> readFile(Context ctx, String name) {
@@ -177,6 +204,21 @@ public final class BlockList {
         if (domain == null) return false;
         String d = domain.toLowerCase(Locale.ROOT);
         if (d.endsWith(".")) d = d.substring(0, d.length() - 1);
+        // Precedencia v4.1 (lo exacto del usuario manda sobre lo
+        // heredado por sufijo):
+        // 1. Lista blanca EXACTA del usuario: pasa siempre, gana a la
+        //    lista general y a un bloqueo exacto anterior (fail-open:
+        //    permitir es la salida segura si quedó en ambas listas).
+        if (userWhitelist.contains(d)) return false;
+        // 2. Bloqueo EXACTO del usuario: cae aunque un padre esté en
+        //    lista blanca por sufijo (antes permitir "ejemplo.com"
+        //    deshacía en silencio el bloqueo de "ads.ejemplo.com").
+        //    Solo lo frena una raíz protegida, salvo anuncios de
+        //    Draftea, que caen igual que siempre.
+        if (userBlocked.contains(d)) {
+            return V3Policy.isDrafteaAdDomain(d)
+                    || !V3Policy.isProtectedDomain(d);
+        }
         boolean userOk = matchesSuffix(d, userWhitelist);
         // Anti-salto DoH: gana a la lista blanca del sistema (dns.google,
         // one.one.one.one) pero nunca a la lista blanca del usuario.
@@ -189,9 +231,8 @@ public final class BlockList {
         // gobierno, núcleo de Draftea) jamás se bloquea, aunque la
         // lista grande descargada la trajera.
         if (V3Policy.isProtectedDomain(d)) return false;
-        // v4.0: lo que el usuario bloqueó tocando el Registro cae
-        // igual que la lista (la lista blanca de arriba ya ganó si
-        // después lo permitió).
+        // Lo que el usuario bloqueó tocando el Registro (por sufijo)
+        // cae igual que la lista.
         if (matchesSuffix(d, userBlocked)) return true;
         if (matchesSuffix(d, set)) return true;
         if (matchesSuffix(d, learned)) return true;
@@ -206,21 +247,36 @@ public final class BlockList {
         if (domain == null) return false;
         String d = domain.toLowerCase(Locale.ROOT);
         if (d.endsWith(".")) d = d.substring(0, d.length() - 1);
+        if (userWhitelist.contains(d)) return false;
+        // Bloqueo exacto del usuario gana a lista blanca del padre,
+        // igual que en isBlocked().
+        if (userBlocked.contains(d)) return !V3Policy.isProtectedDomain(d);
         if (matchesSuffix(d, userWhitelist)) return false;
         if (V3Policy.isProtectedDomain(d)) return false;
         return matchesSuffix(d, casinoDomains);
     }
 
-    /** ¿El usuario bloqueó este dominio desde el Registro? (v4.0) */
+    /** ¿El usuario bloqueó este dominio desde el Registro? Efectivo:
+     *  exacto gana a lista blanca del padre; lista blanca exacta
+     *  gana a bloqueo por sufijo. */
     public boolean isUserBlocked(String domain) {
         if (domain == null) return false;
-        return matchesSuffix(domain.toLowerCase(Locale.ROOT), userBlocked);
+        String d = domain.toLowerCase(Locale.ROOT);
+        if (d.endsWith(".")) d = d.substring(0, d.length() - 1);
+        if (userWhitelist.contains(d)) return false;
+        return matchesSuffix(d, userBlocked);
     }
 
-    /** ¿El usuario permitió este dominio (lista blanca)? (v4.0) */
+    /** ¿El usuario permitió este dominio (lista blanca)? Efectivo:
+     *  si lo bloqueó exacto, ya no cuenta como permitido aunque un
+     *  padre esté en lista blanca. */
     public boolean isUserAllowed(String domain) {
         if (domain == null) return false;
-        return matchesSuffix(domain.toLowerCase(Locale.ROOT), userWhitelist);
+        String d = domain.toLowerCase(Locale.ROOT);
+        if (d.endsWith(".")) d = d.substring(0, d.length() - 1);
+        if (userWhitelist.contains(d)) return true;
+        if (userBlocked.contains(d)) return false;
+        return matchesSuffix(d, userWhitelist);
     }
 
     /** ¿El dominio o alguno de sus padres está en el conjunto? */

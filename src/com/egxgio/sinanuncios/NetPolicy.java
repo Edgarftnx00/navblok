@@ -163,13 +163,20 @@ final class NetPolicy {
         return out.toString();
     }
 
-    /** RST solo: DNS-TCP 53 a DNS conocido, o HTTPS 443 a IP DoH con anti-salto. */
+    /**
+     * RST solo con anti-salto ENCENDIDO: DNS-TCP 53/853 o HTTPS 443
+     * hacia IP DNS/DoH conocida. Con anti-salto apagado ese tráfico
+     * ni siquiera se rutea al túnel (pasa fuera, como pidió el
+     * usuario al apagarlo); antes el 53/853 se cortaba igual.
+     * Excepción: el DNS falso de NavBLOK (10.0.0.1 / fd00::1) es
+     * nuestro propio túnel: su TCP se rechaza rápido siempre para
+     * que el sistema caiga a DNS normal dentro del túnel, sin colgar.
+     */
     static boolean shouldRstTcp(String dstIp, int dstPort, boolean antiBypass) {
-        // DNS falso de NavBLOK: cualquier TCP (53/853) se rechaza rápido
-        // para que el sistema caiga a DNS normal en el túnel, sin colgar.
         if ("10.0.0.1".equals(dstIp) || "fd00::1".equalsIgnoreCase(dstIp)) return true;
+        if (!antiBypass) return false;
         if (dstPort == 53 || dstPort == 853) return isDohIp(dstIp);
-        return antiBypass && dstPort == 443 && isDohIp(dstIp);
+        return dstPort == 443 && isDohIp(dstIp);
     }
 
     // Salud DNS por TIEMPO sostenido sin un solo éxito (v3.7): antes
@@ -202,14 +209,48 @@ final class NetPolicy {
         return updatedSize >= 50000 && updatedSize >= embeddedSize / 2;
     }
 
+    /** Una fuente que responde pero trae 0 dominios NO cuenta como
+     *  buena: un portal cautivo o una página de error con HTTP 200
+     *  no debe inflar el conteo de fuentes OK. */
+    static boolean sourceCountsAsOk(int domainsFromSource) {
+        return domainsFromSource > 0;
+    }
+
     /**
-     * ¿Aceptar la lista recién descargada? (v3.7) Una actualización
-     * parcial con mala red no debe encoger la lista buena: en modo
-     * completo se exigen al menos 2 de las 3 fuentes principales y,
-     * si la anterior era del mismo modo, la nueva no puede bajar del
-     * 90% de la anterior. previousComparableSize = 0 si no hay anterior
+     * ¿Aceptar la lista recién descargada? (v3.7, endurecido v4.1)
+     * newSize se mide SIN casino (el casino se guarda aparte y no
+     * debe tapar que las fuentes de anuncios vinieron chicas).
+     * En modo completo se exigen al menos 2 de las 3 fuentes
+     * principales con dominios de verdad.
+     * Anti-encogimiento ACUMULATIVO: se compara contra el máximo
+     * histórico del modo (y contra la anterior), no solo contra la
+     * última; la nueva no puede bajar del ~97% de ese activo bueno.
+     * Única excepción: si la unión con la embebida (que es lo que
+     * de verdad queda activo) sí alcanza el 97%, se acepta, porque
+     * el usuario no pierde cobertura. Comparar solo contra la
+     * anterior permitía encoger 10% cada semana para siempre.
+     * previousComparableSize/maxHistoricalSize = 0 si no hay anterior
      * comparable (primera vez o cambio de modo a propósito).
+     * unionWithEmbeddedSize = |embebida ∪ nueva|, 0 si no se midió.
      */
+    static boolean shouldAcceptUpdatedList(boolean full, int newSize,
+                                           int previousComparableSize,
+                                           int mainSourcesOk,
+                                           int mainSourcesTotal,
+                                           int maxHistoricalSize,
+                                           int unionWithEmbeddedSize) {
+        if (newSize < 50000) return false;
+        if (full && mainSourcesTotal > 0
+                && mainSourcesOk < Math.min(2, mainSourcesTotal)) return false;
+        int floor = Math.max(previousComparableSize, maxHistoricalSize);
+        if (floor > 0 && newSize < floor * 97L / 100L
+                && unionWithEmbeddedSize < floor * 97L / 100L) return false;
+        return true;
+    }
+
+    /** Compatibilidad con la firma v3.7 (piso 90% de la anterior).
+     *  La ruta real de ListUpdater usa la firma nueva con máximo
+     *  histórico y unión embebida (piso ~97%). */
     static boolean shouldAcceptUpdatedList(boolean full, int newSize,
                                            int previousComparableSize,
                                            int mainSourcesOk,
@@ -220,6 +261,21 @@ final class NetPolicy {
         if (previousComparableSize > 0
                 && newSize < previousComparableSize * 9L / 10L) return false;
         return true;
+    }
+
+    /**
+     * Listas auxiliares (casino/seguridad): tampoco se reemplaza la
+     * buena por una versión mucho menor. Piso: 90% del mayor entre
+     * la activa y el máximo histórico (se deja algo de aire porque
+     * estas listas sí pueden encoger legítimamente un poco; lo que
+     * se corta es la descarga truncada o vacía). Sin anterior buena
+     * (0) basta el umbral absoluto que revise el llamador.
+     */
+    static boolean shouldReplaceAuxList(int newSize, int currentSize,
+                                        int maxHistoricalSize) {
+        int floor = Math.max(currentSize, maxHistoricalSize);
+        if (floor <= 0) return newSize > 0;
+        return newSize >= floor * 9L / 10L;
     }
 
     // ---------- Navegador integrado (gratuito, sin pagos) ----------

@@ -90,6 +90,51 @@ final class V3Policy {
         return (int) Math.min(100, done * 100 / total);
     }
 
+    /** Tamaño mínimo creíble del APK de NavBLOK. */
+    static final long MIN_APK_BYTES = 100000L;
+    static final int APK_OK = 0;
+    static final int APK_TRUNCATED = 1;
+    static final int APK_CORRUPT = 2;
+    static final int APK_NOT_NEWER = 3;
+    static final int APK_WRONG_PACKAGE = 4;
+
+    /** Descarga completa: si el servidor dijo el tamaño, debe coincidir
+     *  exacto; sin tamaño, al menos debe ser un APK creíble. */
+    static boolean downloadComplete(long done, long total) {
+        return total > 0 ? done == total : done >= MIN_APK_BYTES;
+    }
+
+    /**
+     * Veredicto antes de abrir el instalador (v4.1): una descarga
+     * truncada/corrupta, de otro paquete o que no sea más nueva jamás
+     * llega al instalador. archiveParsed = PackageManager pudo leer
+     * el APK descargado (getPackageArchiveInfo != null).
+     */
+    static int apkDownloadVerdict(long expectedBytes, long actualBytes,
+                                  String archiveVersion,
+                                  String currentVersion,
+                                  boolean samePackage,
+                                  boolean archiveParsed) {
+        if (actualBytes < MIN_APK_BYTES
+                || (expectedBytes > 0 && actualBytes != expectedBytes)) {
+            return APK_TRUNCATED;
+        }
+        if (!archiveParsed) return APK_CORRUPT;
+        if (!samePackage) return APK_WRONG_PACKAGE;
+        if (!isNewer(archiveVersion, currentVersion)) return APK_NOT_NEWER;
+        return APK_OK;
+    }
+
+    /** Milisegundos hasta la próxima medianoche local (widget, v4.1). */
+    static long msUntilMidnight(int hour, int minute, int second, int ms) {
+        long elapsed = (((long) Math.max(0, Math.min(23, hour)) * 60
+                + Math.max(0, Math.min(59, minute))) * 60
+                + Math.max(0, Math.min(59, second))) * 1000
+                + Math.max(0, Math.min(999, ms));
+        long left = 24L * 60 * 60 * 1000 - elapsed;
+        return left <= 0 ? 24L * 60 * 60 * 1000 : left;
+    }
+
     /** Revisar actualizaciones como máximo una vez al día en automático. */
     static boolean updateCheckDue(long lastCheckMs, long nowMs) {
         return lastCheckMs <= 0 || nowMs - lastCheckMs >= 24L * 60 * 60 * 1000;
@@ -139,48 +184,151 @@ final class V3Policy {
             // por isDrafteaAdDomain() antes que este candado.
             "googlevideo.com", "cdninstagram.com", "google.com.mx",
             "bbva.com", "banorte.com.mx",
-            "draftea.mx", "draftea.com", "draftea.me"};
+            "draftea.mx", "draftea.com", "draftea.me",
+            // v4.1: raíces que faltaban. Ojo: proteger la raíz NO
+            // protege sus subdominios de anuncios/rastreo (ver
+            // TRACKING_LABELS): ads./analytics./sdk. de cualquiera de
+            // estas raíces pueden caer por lista o por el usuario.
+            // Bancos y finanzas MX comunes:
+            "banbajio.com.mx", "banbajio.com", "bancoppel.com",
+            "bancoppel.com.mx", "inbursa.com", "bancoazteca.com.mx",
+            "afirme.com", "banregio.com", "multiva.com.mx",
+            "vepormas.com.mx", "vepormas.com", "banjercito.com.mx",
+            "bancomext.com", "nafin.com", "heybanco.com", "klar.mx",
+            "storicard.com", "albo.mx", "cetesdirecto.com",
+            "santander.com", "hsbc.com", "scotiabank.com",
+            "banamex.com.mx", "infonavit.org.mx", "cfe.mx",
+            // iCloud / Apple y Office / Microsoft 365:
+            "icloud.com", "icloud.com.cn", "me.com",
+            "office.com", "office365.com", "microsoft365.com",
+            "onedrive.com", "sharepoint.com", "microsoftonline.com",
+            "windows.com", "xbox.com", "skype.com", "linkedin.com",
+            // Twitch, Discord y redes/servicios comunes:
+            "twitch.tv", "twitchcdn.net", "jtvnw.net",
+            "discord.com", "discord.gg", "discordapp.com",
+            "discord.media", "discordcdn.com",
+            "reddit.com", "redd.it", "pinterest.com", "snapchat.com",
+            "zoom.us", "dropbox.com", "notion.so", "proton.me",
+            "gmail.com", "googlemail.com", "youtu.be", "fb.com",
+            "messenger.com", "meta.com", "threads.net",
+            "disneyplus.com", "primevideo.com", "max.com",
+            "hbomax.com", "crunchyroll.com", "gitlab.com",
+            "bitbucket.org",
+            // Comercio y telecom MX:
+            "liverpool.com.mx", "elektra.com.mx", "soriana.com",
+            "chedraui.com.mx", "oxxo.com", "totalplay.com.mx",
+            "izzi.mx", "megacable.com.mx", "att.com.mx",
+            "movistar.com.mx", "telmex.com"};
 
     static String[] protectedRoots() { return PROTECTED.clone(); }
 
-    // v3.8: subdominios de anuncios/rastreo de Draftea. El núcleo
-    // (draftea.mx, www., api., app.) abre; estos caen igual que
-    // cualquier dominio de anuncios. Los anuncios de terceros que
+    // v4.1: etiquetas de subdominio de anuncios/rastreo. Un
+    // subdominio así bajo una raíz protegida NO queda protegido:
+    // ads.google.com, analytics.google.com, ads.youtube.com,
+    // ads.tiktok.com o sdk./events./collect./telemetry. de Draftea
+    // pueden bloquearse (por lista, aprendizaje o el usuario) sin
+    // tumbar el núcleo (www./api./app./mail. siguen protegidos).
+    // No bloquear por sí solo: solo quita el candado; quien bloquea
+    // es la lista, el aprendizaje o el usuario.
+    private static final String[] TRACKING_LABELS = {
+            "ads", "ad", "adserver", "adservice", "adservices",
+            "adnetwork", "adtech", "adtrack", "adsystem", "adsense",
+            "admob", "adwords", "pagead", "pageads", "bannerads",
+            "analytics", "tracking", "tracker", "track", "metrics",
+            "banner", "banners", "marketing", "telemetry", "collect",
+            "collector", "events", "event", "sdk", "pixel", "beacon",
+            "click", "clicks", "clickads", "cpc", "popunder", "popads",
+            "promo-ads", "promo", "doubleclick", "measurement",
+            "attribution", "retargeting", "remarketing", "conversion",
+            "conversions", "audience", "crashlytics", "logging",
+            "log", "logs", "business-api", "marketing-api", "ads-api",
+            "tagmanager", "impression", "impressions", "udcm",
+            // En español, como los nombran servicios de MX:
+            "anuncios", "anuncio", "publicidad", "rastreo",
+            "metricas", "telemetria", "eventos"};
+
+    /** ¿La etiqueta es de anuncios/rastreo? Acepta ads2, ad-server,
+     *  api-adservices, books-analytics-events. */
+    static boolean isTrackingLabel(String label) {
+        if (label == null) return false;
+        String l = label.toLowerCase(Locale.US);
+        int end = l.length();
+        while (end > 0 && Character.isDigit(l.charAt(end - 1))) end--;
+        String base = l.substring(0, end);
+        for (String t : TRACKING_LABELS) {
+            if (base.equals(t) || base.startsWith(t + "-")
+                    || base.endsWith("-" + t)) return true;
+        }
+        return false;
+    }
+
+    private static String normalizeDomain(String domain) {
+        if (domain == null) return null;
+        String d = domain.trim().toLowerCase(Locale.US);
+        if (d.startsWith("*.")) d = d.substring(2);
+        if (d.startsWith(".")) d = d.substring(1);
+        if (d.endsWith(".")) d = d.substring(0, d.length() - 1);
+        return d.isEmpty() ? null : d;
+    }
+
+    /** Raíz protegida más larga que contiene al dominio, o null. */
+    static String protectedRootOf(String domain) {
+        String d = normalizeDomain(domain);
+        if (d == null) return null;
+        String best = null;
+        for (String root : PROTECTED) {
+            if ((d.equals(root) || d.endsWith("." + root))
+                    && (best == null || root.length() > best.length())) {
+                best = root;
+            }
+        }
+        return best;
+    }
+
+    /** Subdominio de anuncios/rastreo bajo una raíz protegida:
+     *  no está protegido y puede bloquearse sin tumbar el núcleo. */
+    static boolean isProtectedTrackingSubdomain(String domain) {
+        String d = normalizeDomain(domain);
+        String root = protectedRootOf(d);
+        if (d == null || root == null || d.equals(root)) return false;
+        String sub = d.substring(0, d.length() - root.length() - 1);
+        for (String label : sub.split("\\.")) {
+            if (isTrackingLabel(label)) return true;
+        }
+        return false;
+    }
+
+    // v3.8/v4.1: subdominios de anuncios/rastreo de Draftea. El
+    // núcleo (draftea.mx, www., api., app.) abre; estos caen igual
+    // que cualquier dominio de anuncios, incluidos los no obvios
+    // sdk./events./collect./telemetry. Los anuncios de terceros que
     // use (AppLovin, DoubleClick, Unity Ads, etc.) ya caen por la
     // lista principal. Anuncios propios servidos desde el dominio
     // principal no se pueden quitar por DNS sin tumbar la app.
     private static final String[] DRAFTEA_ROOTS = {
             "draftea.mx", "draftea.com", "draftea.me"};
-    private static final String[] AD_LABELS = {
-            "ads", "ad", "adserver", "adservice", "tracking", "track",
-            "analytics", "metrics", "banner", "banners", "marketing",
-            "promo-ads", "adtech"};
 
     static boolean isDrafteaAdDomain(String domain) {
-        if (domain == null) return false;
-        String d = domain.toLowerCase(Locale.US);
-        if (d.endsWith(".")) d = d.substring(0, d.length() - 1);
+        String d = normalizeDomain(domain);
+        if (d == null) return false;
         for (String root : DRAFTEA_ROOTS) {
             if (!d.endsWith("." + root)) continue;
             String sub = d.substring(0, d.length() - root.length() - 1);
             for (String label : sub.split("\\.")) {
-                for (String ad : AD_LABELS) {
-                    if (label.equals(ad) || label.startsWith(ad + "-")
-                            || label.endsWith("-" + ad)) return true;
-                }
+                if (isTrackingLabel(label)) return true;
             }
         }
         return false;
     }
 
+    /**
+     * Candado de raíces (v4.1): la raíz y su núcleo (www., api.,
+     * app., mail., web., open.…) jamás se bloquean; un subdominio
+     * de anuncios/rastreo bajo esa raíz NO está protegido.
+     */
     static boolean isProtectedDomain(String domain) {
-        if (domain == null) return false;
-        String d = domain.toLowerCase(Locale.US);
-        if (d.endsWith(".")) d = d.substring(0, d.length() - 1);
-        for (String root : PROTECTED) {
-            if (d.equals(root) || d.endsWith("." + root)) return true;
-        }
-        return false;
+        return protectedRootOf(domain) != null
+                && !isProtectedTrackingSubdomain(domain);
     }
 
     /**

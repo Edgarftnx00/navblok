@@ -6,7 +6,7 @@ Solo intercepta consultas DNS (UDP 53): bloquea dominios de anuncios y
 rastreadores con NXDOMAIN y reenvía el resto al DNS elegido (Cloudflare/Google/Quad9).
 El resto del tráfico no pasa por la VPN.
 
-- Paquete: `com.egxgio.sinanuncios`, versión 4.0, minSdk 26, targetSdk 34.
+- Paquete: `com.egxgio.sinanuncios`, versión 4.1, minSdk 26, targetSdk 34.
 - Lista de bloqueo: `assets/blocklist.txt` (114,937 dominios en v1.3, actualizable en línea desde v2.0),
   fusión de StevenBlack/hosts + OISD small (descargadas el 2026-12-23)
   + `extra-blocklist.txt` propia, deduplicada y podada con
@@ -32,6 +32,10 @@ Solo correr:
 - Android permite una sola VPN a la vez: no va junto con Proton/WARP.
 - DNS cifrado (DoH/DoT) dentro de apps puede saltarse el filtro.
 - No probada en emulador ni en el HONOR todavía; lógica DNS sí probada en JVM.
+
+## Novedades v4.1 (errores reportados en auditoría, corregidos)
+
+Auditoría completa de la v4.0: privado sin rastro, no enciende solo tras reiniciar si estaba pausado/apagado, "Esperando red" claro y vuelve solo, más subdominios de anuncios/rastreo bloqueados sin tumbar bancos, redes ni Draftea (abre sin sus anuncios de terceros), popups sin robar pantalla, phishing bloqueado al abrir directo, bloquear desde el Registro siempre funciona, listas que no encogen, contador/widget al día, actualización verificada y pausa/apagado que mandan en el navegador. Fail-open: nunca te deja sin internet.
 
 ## Novedades v4.0 (pestañas, cookies, ahorro y pausa en notificación)
 

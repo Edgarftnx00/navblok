@@ -540,15 +540,14 @@ public class LogicTest {
         check("v3.4: auto solo obvio y 5+ veces",
                 LearnPolicy.shouldAutoBlock("adserver.red-rara.com", 5)
                         && !LearnPolicy.shouldAutoBlock("adserver.red-rara.com", 4));
-        check("v3.4: nunca raíces ni servicios conocidos",
+        // v4.1: el núcleo protegido nunca se aprende; su rastreo sí
+        // puede ser candidato (casos nuevos al final).
+        check("v3.4/v4.1: nunca raíces ni núcleo protegido",
                 LearnPolicy.score("ejemplo.com") == 0
-                        && LearnPolicy.score("ads.google.com") == 0
+                        && LearnPolicy.score("www.google.com") == 0
+                        && LearnPolicy.score("api.draftea.mx") == 0
                         && LearnPolicy.score("metrics.data.hicloud.com") == 0
-                        && LearnPolicy.score("analytics.spotify.com") == 0
-                        && LearnPolicy.score("tracking.bbva.mx") == 0
-                        && LearnPolicy.score("ads.whatsapp.net") == 0
-                        && LearnPolicy.score("banner.gob.mx") == 0
-                        && LearnPolicy.score("click.mercadolibre.com.mx") == 0);
+                        && LearnPolicy.score("banner.gob.mx") == 0);
         check("v3.4: dominio normal no es candidato",
                 LearnPolicy.score("www.noticias.com.mx") == 0
                         && LearnPolicy.score("api.clima.com") == 0
@@ -883,6 +882,198 @@ public class LogicTest {
                 && V3Policy.isDrafteaAdDomain("ads.draftea.mx")
                 && !V3Policy.isProtectedDomain("bet365.com")
                 && V3Policy.isProtectedDomain("web.whatsapp.com"));
+
+
+        // --- v4.1: candado de raíces vs subdominios de rastreo ---
+        check("v4.1: rastreo bajo raíz protegida no queda protegido",
+                !V3Policy.isProtectedDomain("ads.google.com")
+                && !V3Policy.isProtectedDomain("analytics.google.com")
+                && !V3Policy.isProtectedDomain("ads.youtube.com")
+                && !V3Policy.isProtectedDomain("ads.tiktok.com")
+                && V3Policy.isProtectedTrackingSubdomain("ads.google.com"));
+        check("v4.1: núcleo de esas raíces sigue protegido",
+                V3Policy.isProtectedDomain("google.com")
+                && V3Policy.isProtectedDomain("www.google.com")
+                && V3Policy.isProtectedDomain("www.youtube.com")
+                && V3Policy.isProtectedDomain("www.tiktok.com")
+                && V3Policy.isProtectedDomain("web.whatsapp.com")
+                && V3Policy.isProtectedDomain("www.bbva.mx"));
+        boolean allLabelsFall = true;
+        for (String label : new String[]{"ads", "analytics", "tracking",
+                "tracker", "metrics", "banner", "marketing", "telemetry",
+                "collect", "events", "sdk", "adserver", "pixel"}) {
+            if (V3Policy.isProtectedDomain(label + ".google.com")) {
+                allLabelsFall = false;
+            }
+        }
+        check("v4.1: todas las etiquetas de rastreo caen bajo google.com",
+                allLabelsFall);
+        check("v4.1: Draftea rastreo no obvio cae en sus 3 raíces",
+                V3Policy.isDrafteaAdDomain("sdk.draftea.mx")
+                && V3Policy.isDrafteaAdDomain("events.draftea.com")
+                && V3Policy.isDrafteaAdDomain("collect.draftea.me")
+                && V3Policy.isDrafteaAdDomain("telemetry.draftea.mx")
+                && V3Policy.isDrafteaAdDomain("anuncios.draftea.mx")
+                && !V3Policy.isProtectedDomain("sdk.draftea.mx"));
+        check("v4.1: núcleo Draftea protegido y no es anuncio",
+                V3Policy.isProtectedDomain("draftea.mx")
+                && V3Policy.isProtectedDomain("www.draftea.mx")
+                && V3Policy.isProtectedDomain("api.draftea.com")
+                && V3Policy.isProtectedDomain("app.draftea.me")
+                && !V3Policy.isDrafteaAdDomain("api.draftea.mx"));
+        check("v4.1: raíces nuevas protegidas (bancos MX/iCloud/365/Twitch/Discord)",
+                V3Policy.isProtectedDomain("www.banbajio.com.mx")
+                && V3Policy.isProtectedDomain("www.inbursa.com")
+                && V3Policy.isProtectedDomain("www.bancoazteca.com.mx")
+                && V3Policy.isProtectedDomain("www.icloud.com")
+                && V3Policy.isProtectedDomain("www.office365.com")
+                && V3Policy.isProtectedDomain("empresa.sharepoint.com")
+                && V3Policy.isProtectedDomain("www.twitch.tv")
+                && V3Policy.isProtectedDomain("discord.com")
+                && V3Policy.isProtectedDomain("www.reddit.com"));
+        check("v4.1: rastreo bajo raíces nuevas tampoco se protege",
+                !V3Policy.isProtectedDomain("ads.icloud.com")
+                && !V3Policy.isProtectedDomain("analytics.twitch.tv")
+                && !V3Policy.isProtectedDomain("sdk.discord.com")
+                && !V3Policy.isProtectedDomain("events.reddit.com")
+                && !V3Policy.isProtectedDomain("business-api.tiktok.com")
+                && !V3Policy.isProtectedDomain("api-adservices.apple.com")
+                && !V3Policy.isProtectedDomain(
+                        "books-analytics-events.apple.com")
+                && !V3Policy.isProtectedDomain("log.fc.yahoo.com")
+                && !V3Policy.isProtectedDomain("udcm.yahoo.com"));
+        check("v4.1: etiqueta de rastreo precisa (login/admin/api no)",
+                V3Policy.isTrackingLabel("ads2")
+                && V3Policy.isTrackingLabel("ad-server")
+                && !V3Policy.isTrackingLabel("login")
+                && !V3Policy.isTrackingLabel("admin")
+                && !V3Policy.isTrackingLabel("api")
+                && !V3Policy.isTrackingLabel("www"));
+        check("v4.1: lista externa puede traer rastreo, no el núcleo",
+                LearnPolicy.breaksProtectedRoot("google.com")
+                && LearnPolicy.breaksProtectedRoot("www.google.com")
+                && LearnPolicy.breaksProtectedRoot("api.draftea.mx")
+                && !LearnPolicy.breaksProtectedRoot("ads.google.com")
+                && !LearnPolicy.breaksProtectedRoot("sdk.draftea.mx")
+                && !LearnPolicy.breaksProtectedRoot("analytics.twitch.tv"));
+        check("v4.1: seguridad bloquea rastreo listado, no el núcleo",
+                V3Policy.shouldBlockSecurity(true, "ads.google.com", true)
+                && !V3Policy.shouldBlockSecurity(true, "www.google.com", true)
+                && !V3Policy.shouldBlockSecurity(true, "api.draftea.mx", true));
+        check("v4.1 dominio: rastreo bajo raíz se puede bloquear/permitir",
+                DomainActionPolicy.offerForDomain("ads.google.com", false)
+                        == DomainActionPolicy.OFFER_BLOCK
+                && DomainActionPolicy.offerForDomain("ads.google.com", true)
+                        == DomainActionPolicy.OFFER_ALLOW
+                && DomainActionPolicy.offerForDomain("sdk.draftea.mx", false)
+                        == DomainActionPolicy.OFFER_BLOCK);
+        check("v4.1 dominio: núcleo protegido sigue intocable",
+                DomainActionPolicy.offerForDomain("www.google.com", false)
+                        == DomainActionPolicy.PROTECTED
+                && DomainActionPolicy.offerForDomain("api.draftea.mx", false)
+                        == DomainActionPolicy.PROTECTED
+                && DomainActionPolicy.stateLabelForDomain(
+                        "www.bbva.mx", false, false, false)
+                        .contains("protegido")
+                && DomainActionPolicy.stateLabelForDomain(
+                        "ads.google.com", false, false, false)
+                        .contains("subdominio de anuncios/rastreo"));
+        check("v4.1 aprendizaje: rastreo bajo raíz es candidato",
+                LearnPolicy.score("ads.google.com") == 1
+                && LearnPolicy.score("analytics.spotify.com") == 1
+                && LearnPolicy.score("tracking.bbva.mx") == 1
+                && LearnPolicy.score("sdk.draftea.mx") == 1
+                && LearnPolicy.isCandidate("ads.google.com", 3));
+        check("v4.1 aprendizaje: ni núcleo ni ya bloqueados se aprenden",
+                LearnPolicy.score("google.com") == 0
+                && LearnPolicy.score("www.google.com") == 0
+                && LearnPolicy.score("api.draftea.mx") == 0
+                && LearnPolicy.score("ads.google.com", true) == 0
+                && !LearnPolicy.isCandidate("ads.google.com", 99, true)
+                && !LearnPolicy.shouldAutoBlock(
+                        "adserver.ejemplo.com", 99, true));
+        check("v4.1 aprendizaje: collect/events/sdk genéricos candidatos",
+                LearnPolicy.score("collect.sitio.com") == 1
+                && LearnPolicy.score("events.sitio.com") == 1
+                && LearnPolicy.score("sdk.sitio.com") == 1
+                && LearnPolicy.score("sitio.com.mx") == 0
+                && LearnPolicy.score("ads.sitio.com.mx") == 1);
+
+        // --- v4.1: cifras grandes completas y ahorro consistente ---
+        check("v4.1: formato completo con comas",
+                "1,000,000".equals(NumberFit.format(1000000))
+                && "100,000,000".equals(NumberFit.format(100000000))
+                && "0".equals(NumberFit.format(0)));
+        check("v4.1: 1,000,000+ cabe completo en su columna",
+                "1,000,000".length() * 0.58
+                        * NumberFit.statTextSizeSp(9) <= 96
+                && "100,000,000".length() * 0.58
+                        * NumberFit.statTextSizeSp(11) <= 96
+                && "10,000,000,000".length() * 0.58
+                        * NumberFit.statTextSizeSp(13) <= 96
+                && "1,000,000,000,000".length() * 0.58
+                        * NumberFit.statTextSizeSp(15) <= 96);
+        check("v4.1: 1,000,000+ cabe en héroe, escudo y widget",
+                "1,000,000".length() * 0.58
+                        * NumberFit.heroTextSizeSp(9) <= 300
+                && "1,000,000,000,000".length() * 0.58
+                        * NumberFit.heroTextSizeSp(15) <= 300
+                && 12 * 0.58 * NumberFit.shieldTextSizeSp(12) <= 76
+                && "1,000,000".length() * 0.58
+                        * NumberFit.widgetTextSizeSp(9) <= 152
+                && NumberFit.widgetTextSizeSp(3)
+                        >= NumberFit.widgetTextSizeSp(9)
+                && NumberFit.widgetTextSizeSp(9)
+                        >= NumberFit.widgetTextSizeSp(15));
+        check("v4.1 ahorro: 30 KB y 0.25 s por bloqueo, formato claro",
+                SavingsPolicy.estimatedBytes(1) == 30L * 1024L
+                && SavingsPolicy.estimatedSeconds(4) == 1
+                && "30 KB".equals(SavingsPolicy.formatData(1))
+                && "2.9 MB".equals(SavingsPolicy.formatData(100))
+                && "<1 min".equals(SavingsPolicy.formatTime(1)));
+        check("v4.1 ahorro: magnitudes grandes sin cortarse ni desbordar",
+                "28.6 GB".equals(SavingsPolicy.formatData(1000000))
+                && "2 d 21 h".equals(SavingsPolicy.formatTime(1000000))
+                && SavingsPolicy.formatData(100000000L).endsWith("TB")
+                && SavingsPolicy.estimatedBytes(Long.MAX_VALUE)
+                        == Long.MAX_VALUE);
+
+        // --- v4.1: actualización verificada antes del instalador ---
+        check("v4.1: comparación de versiones numérica",
+                V3Policy.isNewer("v4.10", "4.9")
+                && V3Policy.isNewer("10.0", "9.9")
+                && V3Policy.isNewer("v4.1", "4.0")
+                && !V3Policy.isNewer("4.1", "4.1.0")
+                && !V3Policy.isNewer("4.0", "4.1"));
+        check("v4.1: descarga completa solo con tamaño exacto",
+                V3Policy.downloadComplete(500000, 500000)
+                && !V3Policy.downloadComplete(499999, 500000)
+                && !V3Policy.downloadComplete(500001, 500000)
+                && V3Policy.downloadComplete(500000, -1)
+                && !V3Policy.downloadComplete(999, -1));
+        check("v4.1: APK íntegro y más nuevo pasa al instalador",
+                V3Policy.apkDownloadVerdict(500000, 500000,
+                        "4.1", "4.0", true, true) == V3Policy.APK_OK);
+        check("v4.1: APK truncado/corrupto/viejo/ajeno no se instala",
+                V3Policy.apkDownloadVerdict(500000, 400000,
+                        "4.1", "4.0", true, true) == V3Policy.APK_TRUNCATED
+                && V3Policy.apkDownloadVerdict(500000, 500000,
+                        null, "4.0", false, false) == V3Policy.APK_CORRUPT
+                && V3Policy.apkDownloadVerdict(500000, 500000,
+                        "4.0", "4.0", true, true) == V3Policy.APK_NOT_NEWER
+                && V3Policy.apkDownloadVerdict(500000, 500000,
+                        "9.9", "4.0", false, true)
+                        == V3Policy.APK_WRONG_PACKAGE);
+        check("v4.1 widget: refresco tras medianoche calculado por hora",
+                V3Policy.msUntilMidnight(23, 59, 0, 0) == 60000
+                && V3Policy.msUntilMidnight(0, 0, 0, 0) == 86400000
+                && V3Policy.msUntilMidnight(12, 0, 0, 0) == 43200000);
+        check("v4.1 regresión: bancos/redes protegidos, casinos no",
+                V3Policy.isProtectedDomain("www.banamex.com")
+                && V3Policy.isProtectedDomain("web.whatsapp.com")
+                && V3Policy.isProtectedDomain("open.spotify.com")
+                && !V3Policy.isProtectedDomain("bet365.com")
+                && !V3Policy.isProtectedDomain("ads.doubleclick.net"));
 
         System.out.println("Tests: " + pass + " pass / " + fail + " fail");
         if (fail > 0) System.exit(1);

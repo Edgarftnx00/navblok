@@ -2,6 +2,8 @@ package com.egxgio.sinanuncios;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
@@ -38,6 +40,51 @@ public final class QueryLog {
     private static boolean loaded = false;
     private static boolean dirty = false;
     private static long lastFlush = 0;
+    // Debounce real (v4.1), igual que Stats: el primer cambio agenda
+    // un guardado que se ejecuta solo a los 2 s aunque no llegue
+    // otra consulta; antes una ráfaga seguida de silencio se perdía
+    // si mataban el proceso. Sin escribir a disco por evento y
+    // fuera del hilo lector DNS.
+    // Perezoso y protegido: crear el Handler al cargar la clase
+    // rompería los tests JVM (stub de Android sin Looper).
+    private static Handler handlerCache = null;
+    private static Handler handler() {
+        if (handlerCache == null) {
+            try { handlerCache = new Handler(Looper.getMainLooper()); }
+            catch (Throwable ignored) { return null; }
+        }
+        return handlerCache;
+    }
+    private static Context appCtx = null;
+    private static boolean flushScheduled = false;
+    private static final Runnable SCHEDULED_FLUSH = () -> {
+        Context ctx;
+        synchronized (QueryLog.class) {
+            flushScheduled = false;
+            ctx = appCtx;
+        }
+        if (ctx != null) {
+            new Thread(() -> flush(ctx), "egx-log-flush").start();
+        }
+    };
+
+    private static void scheduleFlush(Context ctx) {
+        synchronized (QueryLog.class) {
+            appCtx = ctx.getApplicationContext();
+            if (flushScheduled) return;
+            flushScheduled = true;
+        }
+        Handler h = handler();
+        if (h != null) {
+            h.postDelayed(SCHEDULED_FLUSH, FLUSH_MS);
+        } else {
+            // Sin Looper (no debería pasar en Android): guardar ya
+            // en otro hilo en vez de perder la ráfaga.
+            synchronized (QueryLog.class) { flushScheduled = false; }
+            final Context c = ctx.getApplicationContext();
+            new Thread(() -> flush(c), "egx-flush-fallback").start();
+        }
+    }
 
     private QueryLog() {}
 
@@ -85,7 +132,10 @@ public final class QueryLog {
 
     public static synchronized void record(Context ctx, String domain,
                                            boolean blocked) {
-        if (domain == null) return;
+        if (domain == null || ctx == null) return;
+        // Privado deja cero rastro en el Registro (DNS y navegador
+        // registran por aquí); el bloqueo sigue funcionando.
+        if (Prefs.isPrivateBrowsing(ctx)) return;
         ensureLoaded(ctx);
         String key = domain + "|" + blocked;
         // Evita inundar el registro con la misma consulta repetida seguida.
@@ -95,8 +145,7 @@ public final class QueryLog {
         ENTRIES.addFirst(new Entry(time, domain, blocked));
         while (ENTRIES.size() > MAX) ENTRIES.removeLast();
         dirty = true;
-        long now = System.currentTimeMillis();
-        if (ctx != null && now - lastFlush >= FLUSH_MS) flush(ctx);
+        scheduleFlush(ctx);
     }
 
     public static synchronized void flush(Context ctx) {
@@ -121,6 +170,9 @@ public final class QueryLog {
 
     /** Borra memoria y disco (Reiniciar contador). */
     public static synchronized void clear(Context ctx) {
+        Handler h = handler();
+        if (h != null) h.removeCallbacks(SCHEDULED_FLUSH);
+        flushScheduled = false;
         ENTRIES.clear();
         lastKey = "";
         dirty = false;

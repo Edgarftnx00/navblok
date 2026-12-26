@@ -1,5 +1,46 @@
 # Cambios
 
+## v4.1 (2026-12-26) — errores reportados en auditoría, corregidos
+
+Se hizo una auditoría completa de la v4.0 y se reportaron errores.
+Esta versión los corrige:
+
+- **Privado de verdad**: el modo privado ya no deja rastro en el
+  Registro, las estadísticas ni el ahorro, y limpia cookies y
+  datos al salir (también si el teléfono cierra la app en privado).
+- **Ya no enciende solo tras reiniciar** si lo habías pausado o
+  apagado.
+- **"Esperando red" claro**: con señal débil la app lo dice así,
+  no se ve apagada, y vuelve sola sin perder el reintento.
+- **Más anuncios caen**: los subdominios de anuncios y rastreo de
+  sitios grandes ya no se salvan por el candado de raíces
+  protegidas; Draftea sigue abriendo sin sus anuncios de terceros
+  y los bancos y redes siguen protegidos.
+- **Navegador más seguro**: popups automáticos ya no roban la
+  pantalla, hay límite de pestañas, las páginas de phishing o
+  malware se bloquean también al abrirlas directo, y un casino
+  bloqueado ya no se salta con Traducir.
+- **Bloquear desde el Registro funciona siempre**, aunque el sitio
+  padre estuviera permitido.
+- **Listas que no encogen**: una actualización mala o parcial ya no
+  deja la lista más débil, y el bloqueo completo no se queda en
+  ligero diciendo que está encendido.
+- **Contador y Registro no pierden datos** si el teléfono cierra la
+  app de golpe; el widget se actualiza y no muestra la cifra de ayer.
+- **Actualización verificada**: una descarga incompleta ya no llega
+  al instalador; la app avisa y ofrece reintentar. También avisa de
+  versión nueva con la app abierta.
+- **Pausa y apagado mandan también en el navegador**, los avisos
+  de cookies se pueden volver a esconder en la misma página, las
+  pestañas normales sobreviven si el teléfono cierra la app, y los
+  errores de red o certificado se explican en español en vez de
+  dejar la página en blanco.
+- Se mantiene todo lo anterior: casinos bloqueados, cifras
+  completas sin cortarse y fail-open para nunca dejarte sin
+  internet.
+- Gracias a los reportes seguimos actualizando. Proyecto de
+  Edgar Giovani Escamilla (@_egxgio).
+
 ## v4.0 (2026-12-25) — pestañas, cookies, ahorro y pausa en notificación
 
 - **Interfaz nueva combinada**: limpia y profesional, tarjetas

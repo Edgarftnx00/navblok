@@ -1,5 +1,7 @@
 package com.egxgio.sinanuncios;
 
+import java.util.Locale;
+
 /**
  * Tamaño de letra para cifras que deben verse COMPLETAS en una línea.
  *
@@ -9,13 +11,23 @@ package com.egxgio.sinanuncios;
  * se elige por la longitud del texto ya formateado (con comas) y
  * nunca se usa elipsis en números.
  *
+ * v4.1: magnitudes grandes (1,000,000 y más, hasta billones) con
+ * escalones extra para que tampoco se corten en columna, héroe,
+ * escudo ni widget.
+ *
  * Anchos de referencia (dp): columna de estadística ≈ 96 dp libres
  * en una pantalla de 360 dp; cifra héroe ≈ 300 dp; escudo del
- * navegador 76 dp. Una cifra en negrita mide ≈ 0.58 × tamaño por
- * carácter (la coma, menos), así que estos tamaños caben con margen.
+ * navegador 76 dp; widget ≈ 152 dp libres (180 − padding). Una
+ * cifra en negrita mide ≈ 0.58 × tamaño por carácter (la coma,
+ * menos), así que estos tamaños caben con margen.
  */
 public final class NumberFit {
     private NumberFit() {}
+
+    /** Cifra completa con comas: 1000000 -> "1,000,000". */
+    public static String format(long value) {
+        return String.format(Locale.US, "%,d", value);
+    }
 
     /** Columnas Hoy/Semana/Total de Registro. */
     public static int statTextSizeSp(int textLength) {
@@ -23,9 +35,12 @@ public final class NumberFit {
         if (textLength <= 5) return 23;   // 9,999
         if (textLength <= 6) return 21;   // 15,764
         if (textLength <= 7) return 19;   // 100,000
-        if (textLength <= 9) return 16;   // 1,000,000
-        if (textLength <= 11) return 14;  // 100,000,000
-        return 12;
+        if (textLength <= 9) return 15;   // 1,000,000
+        if (textLength <= 11) return 13;  // 100,000,000
+        if (textLength <= 13) return 11;  // 10,000,000,000
+        if (textLength <= 15) return 9;   // 1,000,000,000,000
+        if (textLength <= 17) return 9;
+        return 8;
     }
 
     /** Cifra grande de Inicio (ancho completo de la tarjeta). */
@@ -33,8 +48,11 @@ public final class NumberFit {
         if (textLength <= 5) return 56;
         if (textLength <= 7) return 48;   // 100,000
         if (textLength <= 9) return 40;   // 1,000,000
-        if (textLength <= 11) return 34;
-        return 28;
+        if (textLength <= 11) return 34;  // 100,000,000
+        if (textLength <= 13) return 30;
+        if (textLength <= 15) return 26;  // 1,000,000,000,000
+        if (textLength <= 17) return 23;
+        return 20;
     }
 
     /** Escudo del navegador: "🛡 1,234" en una píldora de 76 dp. */
@@ -42,6 +60,20 @@ public final class NumberFit {
         if (textLength <= 6) return 13;   // 🛡 999
         if (textLength <= 8) return 12;   // 🛡 15,764
         if (textLength <= 10) return 11;  // 🛡 100,000
+        if (textLength <= 12) return 10;  // 🛡 1,000,000
+        if (textLength <= 14) return 9;
+        return 8;
+    }
+
+    /** Contador del widget (v4.1): completo también con millones. */
+    public static int widgetTextSizeSp(int textLength) {
+        if (textLength <= 3) return 30;   // 301
+        if (textLength <= 5) return 28;   // 9,999
+        if (textLength <= 7) return 24;   // 100,000
+        if (textLength <= 9) return 20;   // 1,000,000
+        if (textLength <= 11) return 17;  // 100,000,000
+        if (textLength <= 13) return 14;
+        if (textLength <= 15) return 12;
         return 10;
     }
 }

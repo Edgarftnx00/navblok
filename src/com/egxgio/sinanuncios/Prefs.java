@@ -121,6 +121,41 @@ public final class Prefs {
         p(ctx).edit().putBoolean("full_block_on", on).apply();
     }
 
+    // ---- Estado compartido v4.1 (lo lee MainActivity) ----
+    // Privado: mientras esté encendido no se guarda rastro alguno
+    // (contador, Registro, ahorro derivado ni aprendizaje); el
+    // bloqueo sigue funcionando igual, solo no se registra nada.
+    public static void setPrivateBrowsing(Context ctx, boolean v) {
+        p(ctx).edit().putBoolean("private_browsing", v).apply();
+    }
+
+    public static boolean isPrivateBrowsing(Context ctx) {
+        return ctx != null && p(ctx).getBoolean("private_browsing", false);
+    }
+
+    // Esperando red: el servicio lo publica en cada cambio de estado
+    // para que la pantalla no diga "Bloqueando" ni "Apagado" cuando
+    // en realidad está reintentando solo (fail-open, internet normal).
+    public static void setWaitingForNetwork(Context ctx, boolean v) {
+        if (ctx != null) p(ctx).edit().putBoolean("waiting_network", v).apply();
+    }
+
+    public static boolean isWaitingForNetwork(Context ctx) {
+        return ctx != null && p(ctx).getBoolean("waiting_network", false);
+    }
+
+    // "Bloquear conexiones sin VPN" de Android (lockdown), publicado
+    // por el servicio con VpnService.isLockdownEnabled() cuando la
+    // API lo permite; sirve para avisar y para no soltar el túnel
+    // en pausa/espera dejando al teléfono sin internet.
+    public static void setLockdownEnabled(Context ctx, boolean v) {
+        if (ctx != null) p(ctx).edit().putBoolean("lockdown_enabled", v).apply();
+    }
+
+    public static boolean isLockdownEnabled(Context ctx) {
+        return ctx != null && p(ctx).getBoolean("lockdown_enabled", false);
+    }
+
     // ---- Aprendizaje local (encendido; todo queda en el teléfono) ----
     public static boolean learnOn(Context ctx) {
         return p(ctx).getBoolean("learn_on", true);
@@ -129,50 +164,80 @@ public final class Prefs {
         p(ctx).edit().putBoolean("learn_on", on).apply();
     }
 
+    // Cachés en memoria del aprendizaje: observeAllowed() corre por
+    // consulta permitida y antes copiaba conjuntos y re-parseaba el
+    // texto de candidatos en cada una (latencia en el hilo DNS).
+    // Se invalidan en cada mutación hecha desde esta clase.
+    private static volatile java.util.Set<String> learnedCache = null;
+    private static volatile java.util.Set<String> dismissedCache = null;
+    private static volatile java.util.Map<String, Integer> candidatesCache = null;
+
     /** Dominios aprendidos/auto-bloqueados o confirmados por el usuario. */
     public static java.util.Set<String> learned(Context ctx) {
-        return new HashSet<>(p(ctx).getStringSet("learned", new HashSet<>()));
+        java.util.Set<String> c = learnedCache;
+        if (c == null) {
+            c = new HashSet<>(p(ctx).getStringSet("learned", new HashSet<>()));
+            learnedCache = c;
+        }
+        return new HashSet<>(c);
     }
     public static void addLearned(Context ctx, String domain) {
         String d = normalize(domain); if (d == null) return;
         java.util.Set<String> s = learned(ctx); s.add(d);
+        learnedCache = new HashSet<>(s);
         p(ctx).edit().putStringSet("learned", s).apply();
         BlockList.reloadWhitelist(ctx);
     }
     public static void removeLearned(Context ctx, String domain) {
         java.util.Set<String> s = learned(ctx); s.remove(domain);
+        learnedCache = new HashSet<>(s);
         p(ctx).edit().putStringSet("learned", s).apply();
         BlockList.reloadWhitelist(ctx);
     }
     public static void clearLearned(Context ctx) {
+        learnedCache = new HashSet<>();
+        candidatesCache = new java.util.HashMap<>();
         p(ctx).edit().remove("learned").remove("candidates").apply();
         BlockList.reloadWhitelist(ctx);
     }
     /** Candidatos descartados por el usuario ("Permitir"): no reaparecen. */
     public static java.util.Set<String> dismissed(Context ctx) {
-        return new HashSet<>(p(ctx).getStringSet("dismissed", new HashSet<>()));
+        java.util.Set<String> c = dismissedCache;
+        if (c == null) {
+            c = new HashSet<>(p(ctx).getStringSet("dismissed", new HashSet<>()));
+            dismissedCache = c;
+        }
+        return new HashSet<>(c);
     }
     public static void dismissCandidate(Context ctx, String domain) {
         java.util.Set<String> s = dismissed(ctx); s.add(domain);
+        dismissedCache = new HashSet<>(s);
         p(ctx).edit().putStringSet("dismissed", s).apply();
     }
     /** Conteo de candidatos "dominio=veces" separados por coma, tope 200. */
     public static java.util.Map<String,Integer> candidates(Context ctx) {
-        java.util.Map<String,Integer> m = new java.util.HashMap<>();
-        String raw = p(ctx).getString("candidates", "");
-        for (String e : raw.split(",")) {
-            int i = e.lastIndexOf('=');
-            if (i > 0) try { m.put(e.substring(0,i), Integer.parseInt(e.substring(i+1))); }
-            catch (Exception ignored) {}
+        java.util.Map<String, Integer> c = candidatesCache;
+        if (c == null) {
+            c = new java.util.HashMap<>();
+            String raw = p(ctx).getString("candidates", "");
+            for (String e : raw.split(",")) {
+                int i = e.lastIndexOf('=');
+                if (i > 0) try { c.put(e.substring(0,i), Integer.parseInt(e.substring(i+1))); }
+                catch (Exception ignored) {}
+            }
+            candidatesCache = c;
         }
-        return m;
+        return new java.util.HashMap<>(c);
     }
     /** Observa un dominio permitido; auto-bloquea solo lo obvio repetido. */
     public static void observeAllowed(Context ctx, String domain) {
+        // Privado deja cero rastro: tampoco se aprende de lo navegado.
+        if (isPrivateBrowsing(ctx)) return;
         if (!learnOn(ctx) || domain == null) return;
         if (LearnPolicy.score(domain) == 0) return;
         String d = domain.toLowerCase(java.util.Locale.US);
-        if (learned(ctx).contains(d) || dismissed(ctx).contains(d)) return;
+        learned(ctx); dismissed(ctx); // calienta las cachés sin copiar
+        if (learnedCache.contains(d) || dismissedCache.contains(d)) return;
         java.util.Map<String,Integer> m = candidates(ctx);
         int seen = m.containsKey(d) ? m.get(d) + 1 : 1;
         if (LearnPolicy.shouldAutoBlock(d, seen)) {
@@ -180,11 +245,13 @@ public final class Prefs {
         }
         if (m.size() >= 200 && !m.containsKey(d)) return;
         m.put(d, Math.min(seen, 999));
-        // No escribir en disco en cada consulta (batería): solo al
-        // cruzar umbrales o cada 10 repeticiones.
+        // La caché en memoria sí avanza siempre; a disco solo al
+        // cruzar umbrales o cada 10 repeticiones (batería).
+        candidatesCache = new java.util.HashMap<>(m);
         if (seen <= 5 || seen % 10 == 0) saveCandidates(ctx, m);
     }
     private static void saveCandidates(Context ctx, java.util.Map<String,Integer> m) {
+        candidatesCache = new java.util.HashMap<>(m);
         StringBuilder sb = new StringBuilder();
         for (java.util.Map.Entry<String,Integer> e : m.entrySet()) {
             if (sb.length() > 0) sb.append(',');
@@ -361,12 +428,50 @@ public final class Prefs {
     }
 
     // ---- Actualización de listas ----
-    public static long lastListUpdate(Context ctx) {
-        return p(ctx).getLong("list_updated", 0);
+    // v4.1: cada modo (completo/ligero) guarda su fecha, su tamaño y
+    // su máximo histórico por separado. Antes la semanal en modo
+    // ligero pisaba el registro (y el archivo) de la lista grande, y
+    // el anti-encogimiento comparaba solo contra la última, así que
+    // la lista podía encoger 10% cada semana sin que saltara nada.
+    // Las claves viejas (list_updated/list_count/list_full) se siguen
+    // escribiendo como "última de cualquier modo" y se leen como
+    // respaldo para datos guardados por versiones anteriores.
+    private static String modeSuffix(boolean full) {
+        return full ? "_full" : "_light";
     }
 
+    /** Fecha de la última actualización del modo actual. */
+    public static long lastListUpdate(Context ctx) {
+        return lastListUpdate(ctx, fullBlockOn(ctx));
+    }
+
+    public static long lastListUpdate(Context ctx, boolean full) {
+        long v = p(ctx).getLong("list_updated" + modeSuffix(full), 0);
+        if (v == 0 && listWasFull(ctx) == full) {
+            v = p(ctx).getLong("list_updated", 0);
+        }
+        return v;
+    }
+
+    /** Tamaño (sin casino) de la última lista buena del modo actual. */
     public static int listDomainCount(Context ctx) {
-        return p(ctx).getInt("list_count", 0);
+        return listDomainCount(ctx, fullBlockOn(ctx));
+    }
+
+    public static int listDomainCount(Context ctx, boolean full) {
+        int v = p(ctx).getInt("list_count" + modeSuffix(full), 0);
+        if (v == 0 && listWasFull(ctx) == full) {
+            v = p(ctx).getInt("list_count", 0);
+        }
+        return v;
+    }
+
+    /** Mayor tamaño bueno visto en ese modo: piso anti-encogimiento
+     *  acumulativo (una descarga parcial repetida no va bajando el
+     *  listón semana a semana). */
+    public static int listMaxDomainCount(Context ctx, boolean full) {
+        int v = p(ctx).getInt("list_max" + modeSuffix(full), 0);
+        return Math.max(v, listDomainCount(ctx, full));
     }
 
     public static long lastListAttempt(Context ctx) {
@@ -382,13 +487,40 @@ public final class Prefs {
     }
 
     /** Guarda también el modo: comparar tamaños solo dentro del mismo
-     *  modo, para que bajar a lista ligera a propósito no se rechace. */
+     *  modo, para que bajar a lista ligera a propósito no se rechace.
+     *  count es el tamaño SIN casino, igual que se mide al aceptar. */
     public static void setListInfo(Context ctx, long when, int count, boolean full) {
+        int max = Math.max(listMaxDomainCount(ctx, full), count);
         p(ctx).edit().putLong("list_updated", when).putInt("list_count", count)
-                .putBoolean("list_full", full).apply();
+                .putBoolean("list_full", full)
+                .putLong("list_updated" + modeSuffix(full), when)
+                .putInt("list_count" + modeSuffix(full), count)
+                .putInt("list_max" + modeSuffix(full), max).apply();
     }
 
     public static boolean listWasFull(Context ctx) {
         return p(ctx).getBoolean("list_full", true);
+    }
+
+    // Máximos históricos de las listas auxiliares (casino/seguridad):
+    // tampoco se reemplazan por versiones mucho menores que la buena.
+    public static int casinoListMax(Context ctx) {
+        return p(ctx).getInt("casino_list_max", 0);
+    }
+
+    public static void recordCasinoListSize(Context ctx, int count) {
+        if (count > casinoListMax(ctx)) {
+            p(ctx).edit().putInt("casino_list_max", count).apply();
+        }
+    }
+
+    public static int securityListMax(Context ctx) {
+        return p(ctx).getInt("security_list_max", 0);
+    }
+
+    public static void recordSecurityListSize(Context ctx, int count) {
+        if (count > securityListMax(ctx)) {
+            p(ctx).edit().putInt("security_list_max", count).apply();
+        }
     }
 }

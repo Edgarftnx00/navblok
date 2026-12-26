@@ -2,6 +2,8 @@ package com.egxgio.sinanuncios;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -27,6 +29,56 @@ public final class Stats {
     private static String lastDomain = "";
     private static long lastFlush = 0;
     private static boolean dirty = false;
+    // Debounce real (v4.1): antes solo se guardaba si llegaba OTRO
+    // bloqueo pasados 2 s; una ráfaga seguida de silencio se perdía
+    // si el fabricante mataba el proceso. Ahora el primer cambio
+    // agenda un guardado que se ejecuta solo, llegue o no otro
+    // evento, fuera del hilo que lo pidió y sin escribir por evento.
+    // Ese mismo guardado refresca el widget (contador al día sin
+    // costo por bloqueo).
+    // Perezoso y protegido: crear el Handler al cargar la clase
+    // rompería los tests JVM (stub de Android sin Looper).
+    private static Handler handlerCache = null;
+    private static Handler handler() {
+        if (handlerCache == null) {
+            try { handlerCache = new Handler(Looper.getMainLooper()); }
+            catch (Throwable ignored) { return null; }
+        }
+        return handlerCache;
+    }
+    private static Context appCtx = null;
+    private static boolean flushScheduled = false;
+    private static final Runnable SCHEDULED_FLUSH = () -> {
+        Context ctx;
+        synchronized (Stats.class) {
+            flushScheduled = false;
+            ctx = appCtx;
+        }
+        if (ctx == null) return;
+        // commit() fuera del hilo principal y del hilo lector DNS.
+        new Thread(() -> {
+            flush(ctx);
+            EgxWidget.refresh(ctx);
+        }, "egx-stats-flush").start();
+    };
+
+    private static void scheduleFlush(Context ctx) {
+        synchronized (Stats.class) {
+            appCtx = ctx.getApplicationContext();
+            if (flushScheduled) return;
+            flushScheduled = true;
+        }
+        Handler h = handler();
+        if (h != null) {
+            h.postDelayed(SCHEDULED_FLUSH, FLUSH_MS);
+        } else {
+            // Sin Looper (no debería pasar en Android): guardar ya
+            // en otro hilo en vez de perder la ráfaga.
+            synchronized (Stats.class) { flushScheduled = false; }
+            final Context c = ctx.getApplicationContext();
+            new Thread(() -> flush(c), "egx-flush-fallback").start();
+        }
+    }
     /** Conteo por día "yyyy-MM-dd" -> bloqueados, últimos 7 días. */
     private static final Map<String, Integer> BY_DAY = new HashMap<>();
     /** Conteo por dominio bloqueado, para el top. */
@@ -75,7 +127,12 @@ public final class Stats {
     }
 
     public static synchronized void recordBlocked(Context ctx, String domain) {
-        if (domain == null) return;
+        if (domain == null || ctx == null) return;
+        // Privado: el bloqueo funciona, pero no se guarda ni el
+        // dominio ni el conteo (y el ahorro, que sale de este total,
+        // tampoco crece). Vale para DNS y para el navegador, que
+        // registran por aquí.
+        if (Prefs.isPrivateBrowsing(ctx)) return;
         domain = domain.replace(';', '_').replace('=', '_').replace('\n', '_');
         ensureLoaded(ctx);
         String t = dayStr(new Date());
@@ -101,8 +158,9 @@ public final class Stats {
             last = sb.toString();
         }
         dirty = true;
-        long now = System.currentTimeMillis();
-        if (now - lastFlush >= FLUSH_MS) flush(ctx);
+        // Nada de disco en el hilo lector: se agenda el guardado
+        // (debounce) y se ejecuta aunque no llegue otro bloqueo.
+        scheduleFlush(ctx);
     }
 
     private static void pruneDays() {
@@ -139,6 +197,9 @@ public final class Stats {
 
     /** Pone en cero contadores y estadísticas. No toca ajustes ni listas. */
     public static synchronized void reset(Context ctx) {
+        Handler h = handler();
+        if (h != null) h.removeCallbacks(SCHEDULED_FLUSH);
+        flushScheduled = false;
         ensureLoaded(ctx);
         day = dayStr(new Date());
         today = 0;
@@ -149,6 +210,7 @@ public final class Stats {
         BY_DOMAIN.clear();
         dirty = true;
         flush(ctx);
+        EgxWidget.refresh(ctx);
     }
 
     public static synchronized int todayCount(Context ctx) {
