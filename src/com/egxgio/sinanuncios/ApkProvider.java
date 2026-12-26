@@ -21,7 +21,7 @@ public class ApkProvider extends ContentProvider {
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode)
             throws FileNotFoundException {
-        File f = new File(getContext().getCacheDir(), "NavBLOK.apk");
+        File f = new File(getContext().getCacheDir(), "NavShieldPro.apk");
         if (!f.exists()) throw new FileNotFoundException("sin APK");
         return ParcelFileDescriptor.open(f,
                 ParcelFileDescriptor.MODE_READ_ONLY);

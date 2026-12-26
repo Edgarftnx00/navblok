@@ -1,7 +1,7 @@
 package com.egxgio.sinanuncios;
 
 /**
- * Complementos propios del navegador NavBLOK (sin tienda, sin extensiones
+ * Complementos propios del navegador NavShield Pro (sin tienda, sin extensiones
  * de otros navegadores, sin código remoto): scripts fijos escritos en la app que se
  * inyectan en la página abierta. Todo va en try/catch y es reversible:
  * apagar el interruptor quita el estilo inyectado.
@@ -236,7 +236,7 @@ final class BrowserAddons {
     }
 
     /**
-     * Anuncios rapidísimos (solo navegador NavBLOK, no apps oficiales):
+     * Anuncios rapidísimos (solo navegador NavShield Pro, no apps oficiales):
      * vigila la página y, solo si hay marcas visibles de anuncio en un
      * reproductor web, silencia el video, lo pone a 8x y pulsa Saltar
      * cuando ese botón existe y está visible. Al terminar el anuncio
@@ -451,7 +451,7 @@ final class BrowserAddons {
                 + "font-family:serif;line-height:1.65;font-size:19px;"
                 + "padding:28px 22px 48px'>"
                 + "<p style='color:#D4AF37;font-family:sans-serif;"
-                + "font-size:13px;letter-spacing:2px'>LECTOR LIMPIO · NavBLOK</p>"
+                + "font-size:13px;letter-spacing:2px'>LECTOR LIMPIO · NavShield Pro</p>"
                 + "<h1 style='color:#F2D57E;font-size:27px;line-height:1.3'>"
                 + escapeHtml(title) + "</h1>"
                 + paragraphs

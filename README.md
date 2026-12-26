@@ -1,19 +1,20 @@
-# NavBLOK
+# NavShield Pro
 
-App Android de Edgar Giovani Escamilla (@_egxgio): navegador sin anuncios, gratis, además de bloqueadora de anuncios para todo el teléfono con
-VPN local.
+Bloqueador de anuncios para todo el teléfono, con navegador sin anuncios integrado. App Android de Edgar Giovani Escamilla (@_egxgio), gratis y sin anuncios propios, con VPN local.
 Solo intercepta consultas DNS (UDP 53): bloquea dominios de anuncios y
 rastreadores con NXDOMAIN y reenvía el resto al DNS elegido (Cloudflare/Google/Quad9).
 El resto del tráfico no pasa por la VPN.
 
-- Paquete: `com.egxgio.sinanuncios`, versión 4.1, minSdk 26, targetSdk 34.
+- Paquete: `com.egxgio.sinanuncios`, versión 4.2, minSdk 26, targetSdk 34.
 - Lista de bloqueo: `assets/blocklist.txt` (114,937 dominios en v1.3, actualizable en línea desde v2.0),
   fusión de StevenBlack/hosts + OISD small (descargadas el 2026-12-23)
   + `extra-blocklist.txt` propia, deduplicada y podada con
   `merge_lists.py` (bloqueo por sufijo).
 - Sin librerías externas, solo framework Android. UI en español, negro/dorado.
-- APK final: `~/workspace/your_files/NavBLOK.apk` (+ `NavBLOK.zip` de respaldo) (firmado con
+- APK final: `~/workspace/your_files/NavShieldPro.apk` (+ `NavShieldPro.zip` de respaldo) (firmado con
   `debug.keystore` de este proyecto; guardar esa llave para futuras versiones).
+
+Historial completo desde la v1.0, con los renombres BLOK by EGX → NavBLOK → NavShield Pro y el cambio de nombre y logo por recomendaciones: ver `HISTORIAL.md`.
 
 ## Recompilar
 
@@ -27,11 +28,15 @@ Solo correr:
 ## Limitaciones honestas
 
 - No quita anuncios dentro de apps oficiales de video/redes (vienen de
-  sus propios dominios); en el navegador NavBLOK sí puede acelerar y
+  sus propios dominios); en el navegador NavShield Pro sí puede acelerar y
   saltar anuncios web cuando el reproductor lo permite.
 - Android permite una sola VPN a la vez: no va junto con Proton/WARP.
 - DNS cifrado (DoH/DoT) dentro de apps puede saltarse el filtro.
 - No probada en emulador ni en el HONOR todavía; lógica DNS sí probada en JVM.
+
+## Novedades v4.2 (nuevo nombre e interfaz de tienda)
+
+La app ahora se llama NavShield Pro (misma app, mismo paquete y llave: instala encima y conserva contador y ajustes). Interfaz nueva en Inicio, Registro, Navegador y Ajustes, logotipo e ícono nuevos, y página de inicio del navegador con buscador grande, sitios top y estadísticas de protección con cifras reales.
 
 ## Novedades v4.1 (errores reportados en auditoría, corregidos)
 

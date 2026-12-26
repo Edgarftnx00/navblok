@@ -1,5 +1,29 @@
 # Cambios
 
+## v4.2 (2026-12-26) — nuevo nombre e interfaz de tienda
+
+Se cambió el nombre y el logo por recomendaciones: la app ahora se
+llama **NavShield Pro**, con logotipo nuevo de escudo dorado con AD tachado
+y el corte de bloqueo, para que se entienda que bloquea anuncios.
+Es la misma app: se instala
+encima de la versión anterior y conserva tu contador y tus ajustes.
+
+- **Interfaz nueva en toda la app**: Inicio, Registro, Navegador y
+  Ajustes con tarjetas grandes, esquinas suaves y barra inferior en
+  píldora, en negro/dorado, lista para publicar.
+- **Logotipo nuevo**: escudo dorado con AD tachado en negro/dorado,
+  también en el ícono de la app.
+- **Página de inicio del navegador**: buscador grande redondeado
+  (busca con el buscador que elegiste o abre el sitio que escribas),
+  tarjeta **Sitios top** (YouTube, Facebook, Instagram, Wikipedia,
+  TikTok, Amazon, Temu y Spotify) y tarjeta **Estadísticas de
+  protección** con tus cifras reales: bloqueados en total, hoy,
+  datos y tiempo ahorrados (estimado) y bloqueados en la sesión.
+- Se mantiene todo lo corregido en v4.1: privado sin rastro, no se
+  apaga sola con señal débil, Draftea sin anuncios de terceros,
+  casinos bloqueados y fail-open para nunca dejarte sin internet.
+- Proyecto de Edgar Giovani Escamilla (@_egxgio).
+
 ## v4.1 (2026-12-26) — errores reportados en auditoría, corregidos
 
 Se hizo una auditoría completa de la v4.0 y se reportaron errores.
@@ -364,3 +388,15 @@ Esta versión los corrige:
 - Listas actualizables, pausa 5 minutos, registro en vivo, estadísticas,
   lista blanca, apps excluidas, DNS a elegir, encendido al reiniciar,
   widget.
+
+## v1.3
+
+- Lista de bloqueo embebida de 114,937 dominios. Prueba de bloqueo
+  en el teléfono: 97% (126 de 130), techo del filtrado por DNS.
+
+## v1.0
+
+- Primera versión: VPN local que filtra solo DNS, bloquea dominios
+  de anuncios y rastreadores, botón grande y contador. Nació porque
+  Edgar quería bloquear los anuncios de su teléfono con su propia
+  app. Historial completo en `HISTORIAL.md`.

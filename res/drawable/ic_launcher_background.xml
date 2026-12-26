@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#000000" />
+<!-- Fondo del ícono NavShield Pro: negro con resplandor dorado arriba -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:startColor="#2A2110"
+        android:centerColor="#14110A"
+        android:endColor="#000000"
+        android:type="linear" />
 </shape>

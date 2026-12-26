@@ -317,11 +317,11 @@ public class LogicTest {
                         && !V3Policy.isNewer(null, "3.0"));
         String releaseJson = "{\"tag_name\":\"v3.1\",\"assets\":[{"
                 + "\"browser_download_url\":\"https://github.com/Edgarftnx00/"
-                + "navblok/releases/download/v3.1/NavBLOK.apk\"}]}";
+                + "navblok/releases/download/v3.1/NavShieldPro.apk\"}]}";
         check("v3: lee tag del release",
                 "v3.1".equals(V3Policy.releaseTag(releaseJson)));
         check("v3: lee APK del release solo de github.com",
-                V3Policy.releaseApkUrl(releaseJson).endsWith("NavBLOK.apk")
+                V3Policy.releaseApkUrl(releaseJson).endsWith("NavShieldPro.apk")
                         && V3Policy.releaseApkUrl(
                                 "{\"browser_download_url\":\"https://malo.com/x.apk\"}")
                                 == null);
@@ -332,14 +332,14 @@ public class LogicTest {
         check("v3.3: con APK hay botón Descargar e instalar",
                 V3Policy.updateUiState("v3.2", "3.1",
                         "https://github.com/Edgarftnx00/navblok/releases/"
-                                + "download/v3.2/NavBLOK.apk") == 1);
+                                + "download/v3.2/NavShieldPro.apk") == 1);
         check("v3.3: sin APK se abre página de descarga",
                 V3Policy.updateUiState("v3.2", "3.1", "") == 2
                         && V3Policy.updateUiState("v3.2", "3.1",
                                 "https://malo.com/x.apk") == 2);
         check("v3.3: misma versión no muestra botón",
                 V3Policy.updateUiState("v3.3", "3.3",
-                        "https://github.com/x/NavBLOK.apk") == 0
+                        "https://github.com/x/NavShieldPro.apk") == 0
                         && V3Policy.updateUiState(null, "3.3", null) == 0);
         check("v3.3: URL del release solo con tag válido",
                 "https://github.com/Edgarftnx00/navblok/releases/tag/v3.2"
@@ -1074,6 +1074,45 @@ public class LogicTest {
                 && V3Policy.isProtectedDomain("open.spotify.com")
                 && !V3Policy.isProtectedDomain("bet365.com")
                 && !V3Policy.isProtectedDomain("ads.doubleclick.net"));
+
+        // --- v4.2: página de inicio del navegador ---
+        String home = BrowserHomePolicy.homeHtml(15764, 301, 42, false, 0);
+        check("v4.2 inicio: buscador grande con el elegido",
+                home.contains("Busca o escribe un sitio")
+                && home.contains("action='https://duckduckgo.com/'")
+                && BrowserHomePolicy.homeHtml(0, 0, 0, false, 1)
+                        .contains("action='https://www.google.com/search'")
+                && BrowserHomePolicy.homeHtml(0, 0, 0, false, 99)
+                        .contains("action='https://duckduckgo.com/'"));
+        check("v4.2 inicio: sitios top completos y https",
+                BrowserHomePolicy.TOP_SITES.length == 8
+                && home.contains("Sitios top")
+                && home.contains("https://www.youtube.com")
+                && home.contains("https://www.facebook.com")
+                && home.contains("https://www.instagram.com")
+                && home.contains("https://es.wikipedia.org")
+                && home.contains("https://www.tiktok.com")
+                && home.contains("https://www.amazon.com.mx")
+                && home.contains("https://www.temu.com")
+                && home.contains("https://open.spotify.com"));
+        check("v4.2 inicio: estadísticas reales sin cortarse",
+                home.contains("Estadísticas de protección")
+                && home.contains("15,764") && home.contains(">301<")
+                && home.contains("462 MB") && home.contains("1 h 6 min")
+                && home.contains(">42</b> bloqueados")
+                && BrowserHomePolicy.homeHtml(1000000, 100000, 0, false, 0)
+                        .contains("1,000,000"));
+        check("v4.2 inicio: privado avisa, normal no",
+                BrowserHomePolicy.homeHtml(0, 0, 0, true, 0)
+                        .contains("Modo privado")
+                && !home.contains("Modo privado encendido"));
+        check("v4.2 inicio: marca y crédito, sin marcas ajenas",
+                home.contains("NavShield <b>Pro</b>")
+                && home.contains("Edgar Giovani Escamilla (@_egxgio)"));
+
+        check("v4.2 inicio: logo AD tachado negro/dorado",
+                home.contains("aria-label='Logo NavShield Pro'")
+                && home.contains("#E3AC2E") && home.contains("#0B0B0E"));
 
         System.out.println("Tests: " + pass + " pass / " + fail + " fail");
         if (fail > 0) System.exit(1);

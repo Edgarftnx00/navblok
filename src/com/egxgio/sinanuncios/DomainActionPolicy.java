@@ -30,13 +30,13 @@ final class DomainActionPolicy {
     static String stateLabel(boolean currentlyBlocked, boolean protectedDomain,
                              boolean userBlocked, boolean userAllowed) {
         if (protectedDomain) {
-            return "Este sitio está protegido: NavBLOK nunca lo bloquea "
+            return "Este sitio está protegido: NavShield Pro nunca lo bloquea "
                     + "para no romper tus apps.";
         }
         if (userBlocked) return "Tú lo bloqueaste desde el Registro.";
         if (userAllowed) return "Tú lo permitiste desde el Registro.";
         return currentlyBlocked
-                ? "Hoy está bloqueado por las listas de NavBLOK."
+                ? "Hoy está bloqueado por las listas de NavShield Pro."
                 : "Hoy está permitido: pasa sin bloqueo.";
     }
 

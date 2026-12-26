@@ -6,17 +6,30 @@
     android:orientation="vertical"
     android:gravity="center"
     android:padding="14dp"
-    android:background="#1B1B1D">
+    android:background="@drawable/widget_bg">
 
-    <TextView
-        android:layout_width="match_parent"
+    <LinearLayout
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:gravity="center"
-        android:text="🛡 NavBLOK"
-        android:textColor="#D4AF37"
-        android:textSize="13sp"
-        android:textStyle="bold"
-        android:maxLines="1" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <ImageView
+            android:layout_width="26dp"
+            android:layout_height="26dp"
+            android:src="@drawable/ic_launcher_foreground"
+            android:contentDescription="Logo de NavShield Pro" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:text="NavShield Pro"
+            android:textColor="#F2D57E"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:maxLines="1" />
+    </LinearLayout>
 
     <TextView
         android:id="@+id/widget_contador"
@@ -37,7 +50,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center"
-        android:text="bloqueados hoy"
+        android:text="anuncios bloqueados hoy"
         android:textColor="#A8A8AD"
         android:textSize="11sp"
         android:maxLines="1" />

@@ -48,7 +48,7 @@ public class AdBlockVpnService extends VpnService {
     public static final String ACTION_RESTART = "com.egxgio.sinanuncios.RESTART";
     public static volatile boolean running = false;
     public static volatile boolean paused = false;
-    /** true si Android tiene "Bloquear conexiones sin VPN" para NavBLOK. */
+    /** true si Android tiene "Bloquear conexiones sin VPN" para NavShield Pro. */
     public static volatile boolean lockdownEnabled = false;
     public static final long PAUSE_MS = 5L * 60 * 1000;
 
@@ -816,7 +816,7 @@ public class AdBlockVpnService extends VpnService {
     private synchronized boolean startVpn() {
         if (active) return true;
         Builder builder = new Builder();
-        builder.setSession("NavBLOK");
+        builder.setSession("NavShield Pro");
         builder.setMtu(8192); // respuestas DNS grandes sin fragmentar
         // IPv4: el DNS falso es 10.0.0.1 y solo esa ruta entra a la VPN.
         builder.addAddress("10.0.0.2", 32);
@@ -924,7 +924,7 @@ public class AdBlockVpnService extends VpnService {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
             NotificationChannel ch = new NotificationChannel(
-                    CHANNEL_ID, "NavBLOK bloqueador de anuncios", NotificationManager.IMPORTANCE_LOW);
+                    CHANNEL_ID, "NavShield Pro bloqueador de anuncios", NotificationManager.IMPORTANCE_LOW);
             ch.setDescription("Aviso mientras el bloqueador está encendido");
             nm.createNotificationChannel(ch);
         }
@@ -948,12 +948,12 @@ public class AdBlockVpnService extends VpnService {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         return b.setContentTitle(paused
-                        ? "NavBLOK en pausa"
+                        ? "NavShield Pro en pausa"
                         : waitingForNetwork
-                        ? "NavBLOK esperando red"
-                        : "NavBLOK bloqueando")
+                        ? "NavShield Pro esperando red"
+                        : "NavShield Pro bloqueando")
                 .setContentText(lockdownEnabled
-                        ? "Ojo: apaga \u201cBloquear conexiones sin VPN\u201d en Ajustes \u2192 VPN o te quedas sin internet al apagar NavBLOK"
+                        ? "Ojo: apaga \u201cBloquear conexiones sin VPN\u201d en Ajustes \u2192 VPN o te quedas sin internet al apagar NavShield Pro"
                         : paused
                         ? "Vuelve solo en " + Math.max(1, pauseLeft)
                                 + (pauseLeft == 1 ? " minuto" : " minutos")

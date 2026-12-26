@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compila NavBLOK sin Gradle: aapt2 + javac + d8 + zipalign + apksigner
+# Compila NavShield Pro sin Gradle: aapt2 + javac + d8 + zipalign + apksigner
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -23,8 +23,8 @@ echo "== aapt2 link =="
   -A assets \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
-  --version-code 27 \
-  --version-name 4.1 \
+  --version-code 29 \
+  --version-name 4.2 \
   --java build/gen \
   build/compiled/res.zip
 
@@ -54,13 +54,12 @@ echo "== firmar =="
 mkdir -p "$HOME/workspace/your_files"
 "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android \
   --ks-key-alias egxdebug --key-pass pass:android \
-  --out "$HOME/workspace/your_files/NavBLOK.apk" build/aligned.apk
+  --out "$HOME/workspace/your_files/NavShieldPro.apk" build/aligned.apk
 
 echo "== verificar =="
-"$BT/apksigner" verify --verbose "$HOME/workspace/your_files/NavBLOK.apk"
-"$BT/aapt2" dump badging "$HOME/workspace/your_files/NavBLOK.apk" | head -8 || true
-cp "$HOME/workspace/your_files/NavBLOK.apk" "$HOME/workspace/your_files/EGX.apk"
-rm -f "$HOME/workspace/your_files/NavBLOK.zip"
-(cd "$HOME/workspace/your_files" && zip -q NavBLOK.zip NavBLOK.apk)
-ls -lh "$HOME/workspace/your_files/NavBLOK.apk" "$HOME/workspace/your_files/NavBLOK.zip"
+"$BT/apksigner" verify --verbose "$HOME/workspace/your_files/NavShieldPro.apk"
+"$BT/aapt2" dump badging "$HOME/workspace/your_files/NavShieldPro.apk" | head -8 || true
+rm -f "$HOME/workspace/your_files/NavShieldPro.zip"
+(cd "$HOME/workspace/your_files" && zip -q NavShieldPro.zip NavShieldPro.apk)
+ls -lh "$HOME/workspace/your_files/NavShieldPro.apk" "$HOME/workspace/your_files/NavShieldPro.zip"
 echo "OK"

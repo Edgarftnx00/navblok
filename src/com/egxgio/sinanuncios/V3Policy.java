@@ -90,7 +90,7 @@ final class V3Policy {
         return (int) Math.min(100, done * 100 / total);
     }
 
-    /** Tamaño mínimo creíble del APK de NavBLOK. */
+    /** Tamaño mínimo creíble del APK de NavShield Pro. */
     static final long MIN_APK_BYTES = 100000L;
     static final int APK_OK = 0;
     static final int APK_TRUNCATED = 1;

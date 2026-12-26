@@ -79,11 +79,11 @@ public class MainActivity extends Activity {
     private static final int GOLD = Color.parseColor("#D4AF37");
     private static final int GOLD_LIGHT = Color.parseColor("#F2D57E");
     private static final int GOLD_DARK = Color.parseColor("#A67C1A");
-    // v4.0: superficies Material oscuras, suaves y con aire;
-    // negro/dorado NavBLOK, dorado solo como acento.
-    private static final int BG = Color.parseColor("#0E0E11");
-    private static final int DARK_CARD = Color.parseColor("#1C1C20");
-    private static final int SURFACE_2 = Color.parseColor("#2A2A30");
+    // v4.2: superficies oscuras tipo app de tienda, suaves y con aire;
+    // negro/dorado NavShield Pro, dorado solo como acento.
+    private static final int BG = Color.parseColor("#0B0B0E");
+    private static final int DARK_CARD = Color.parseColor("#1A1A1F");
+    private static final int SURFACE_2 = Color.parseColor("#26262E");
     private static final int CARD_STROKE = Color.parseColor("#34343B");
     private static final int GRAY_TEXT = Color.parseColor("#B9B9C0");
     private static final int GOLD_SOFT = Color.parseColor("#3A2F10");
@@ -343,12 +343,23 @@ public class MainActivity extends Activity {
         return bg;
     }
 
+    /** Fondo de tarjeta v4.2: degradado oscuro suave, esquinas grandes. */
+    private GradientDrawable cardBackground() {
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#202027"),
+                        Color.parseColor("#141418")});
+        bg.setCornerRadius(dp(28));
+        bg.setStroke(dp(1), CARD_STROKE);
+        return bg;
+    }
+
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(20), dp(20), dp(20), dp(20));
-        c.setBackground(rounded(DARK_CARD, 24, CARD_STROKE, 1));
-        c.setElevation(dp(2));
+        c.setBackground(cardBackground());
+        c.setElevation(dp(3));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(14);
@@ -364,11 +375,23 @@ public class MainActivity extends Activity {
         TextView badge = text(icon, 15, GOLD_LIGHT, true);
         badge.setGravity(Gravity.CENTER);
         badge.setBackground(rounded(GOLD_SOFT, 999, Color.TRANSPARENT, 0));
-        row.addView(badge, new LinearLayout.LayoutParams(dp(36), dp(36)));
-        TextView t = text(title, 17, Color.WHITE, true);
+        row.addView(badge, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        TextView t = text(title, 18, Color.WHITE, true);
         t.setPadding(dp(12), 0, 0, 0);
         row.addView(t);
         return row;
+    }
+
+    /** Título grande de sección, como en las apps de tienda. */
+    private View screenTitle(String title, String subtitle) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(4), dp(22), dp(4), dp(2));
+        box.addView(text(title, 24, Color.WHITE, true));
+        TextView sub = text(subtitle, 13, GRAY_TEXT, false);
+        sub.setPadding(0, dp(3), 0, 0);
+        box.addView(sub);
+        return box;
     }
 
     private TextView hint(String s) {
@@ -384,8 +407,8 @@ public class MainActivity extends Activity {
         input.setTextSize(15);
         input.setSingleLine(true);
         input.setMinHeight(dp(56));
-        input.setPadding(dp(16), dp(10), dp(16), dp(10));
-        input.setBackground(rounded(SURFACE_2, 16, CARD_STROKE, 1));
+        input.setPadding(dp(20), dp(10), dp(20), dp(10));
+        input.setBackground(rounded(SURFACE_2, 999, CARD_STROKE, 1));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(12);
@@ -475,14 +498,29 @@ public class MainActivity extends Activity {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(0, dp(8), 0, 0);
+        FrameLayout logoBox = new FrameLayout(this);
+        // Caja negra: el escudo dorado resalta (identidad negro/dorado).
+        logoBox.setBackground(rounded(BG, 16,
+                Color.parseColor("#8A6D1F"), 1));
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.ic_launcher_foreground);
-        logo.setContentDescription("Logo de NavBLOK");
-        header.addView(logo, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        TextView title = text("NavBLOK", 26, Color.WHITE, true);
-        title.setIncludeFontPadding(true);
-        title.setPadding(dp(10), 0, 0, 0);
-        header.addView(title, new LinearLayout.LayoutParams(
+        logo.setContentDescription("Logo de NavShield Pro");
+        FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams(
+                dp(48), dp(48));
+        logoLp.gravity = Gravity.CENTER;
+        logoBox.addView(logo, logoLp);
+        header.addView(logoBox, new LinearLayout.LayoutParams(dp(54), dp(54)));
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.HORIZONTAL);
+        titleBox.setGravity(Gravity.CENTER_VERTICAL);
+        titleBox.setPadding(dp(12), 0, 0, 0);
+        TextView titleNav = text("NavShield", 25, Color.WHITE, true);
+        titleNav.setIncludeFontPadding(false);
+        titleBox.addView(titleNav);
+        TextView titleBlok = text(" Pro", 25, GOLD, true);
+        titleBlok.setIncludeFontPadding(false);
+        titleBox.addView(titleBlok);
+        header.addView(titleBox, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView versionChip = text("v" + AppUpdater.currentVersion(this),
                 12, GOLD_LIGHT, true);
@@ -492,9 +530,9 @@ public class MainActivity extends Activity {
         header.addView(versionChip);
         root.addView(header);
 
-        TextView subtitle = text("Anuncios y rastreadores bloqueados en todo tu teléfono",
+        TextView subtitle = text("Bloqueador de anuncios para todo el teléfono",
                 13, GRAY_TEXT, false);
-        subtitle.setPadding(dp(54), dp(2), 0, 0);
+        subtitle.setPadding(dp(66), dp(2), 0, 0);
         root.addView(subtitle);
 
         homeSection = buildHome();
@@ -513,9 +551,18 @@ public class MainActivity extends Activity {
         // Pestañas abajo: acceso secundario, sin competir con Inicio.
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
-        tabs.setBackgroundColor(Color.parseColor("#17171B"));
-        tabs.setElevation(dp(8));
-        tabs.setPadding(dp(10), dp(8), dp(10), dp(8));
+        tabs.setBackground(rounded(Color.parseColor("#17171C"), 999,
+                CARD_STROKE, 1));
+        tabs.setElevation(dp(10));
+        tabs.setPadding(dp(8), dp(6), dp(8), dp(6));
+        LinearLayout.LayoutParams tabsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        tabsLp.leftMargin = dp(14);
+        tabsLp.rightMargin = dp(14);
+        tabsLp.topMargin = dp(6);
+        tabsLp.bottomMargin = dp(10);
+        tabs.setLayoutParams(tabsLp);
         tabHome = tabButton("⌂\nInicio", 0);
         tabBrowser = tabButton("◎\nNavegador", 1);
         tabLog = tabButton("☰\nRegistro", 2);
@@ -544,7 +591,13 @@ public class MainActivity extends Activity {
             }
             root.setPadding(dp(20) + left, dp(16) + top, dp(20) + right, dp(32));
             browserSection.setPadding(left, top, right, 0);
-            tabs.setPadding(dp(8) + left, dp(6), dp(8) + right, dp(6) + bottom);
+            tabs.setPadding(dp(8), dp(6), dp(8), dp(6));
+            LinearLayout.LayoutParams tLp =
+                    (LinearLayout.LayoutParams) tabs.getLayoutParams();
+            tLp.leftMargin = dp(14) + left;
+            tLp.rightMargin = dp(14) + right;
+            tLp.bottomMargin = dp(10) + bottom;
+            tabs.setLayoutParams(tLp);
             return Build.VERSION.SDK_INT >= 30
                     ? WindowInsets.CONSUMED : insets.consumeSystemWindowInsets();
         });
@@ -674,7 +727,7 @@ public class MainActivity extends Activity {
                     || AdBlockVpnService.lockdownEnabled)) {
                 Toast.makeText(this, "Con bloqueo sin VPN activado, "
                         + "pausar te dejaría sin internet. Apágalo en "
-                        + "Ajustes \u2192 VPN \u2192 NavBLOK.",
+                        + "Ajustes \u2192 VPN \u2192 NavShield Pro.",
                         Toast.LENGTH_LONG).show();
                 return;
             }
@@ -761,7 +814,11 @@ public class MainActivity extends Activity {
         for (String[] item : quickItems) {
             Button q = goldButton(item[0] + "\n" + item[1]);
             q.setTextSize(13);
-            q.setMinHeight(dp(64));
+            q.setMinHeight(dp(72));
+            q.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(Color.parseColor("#55D4AF37")),
+                    cardBackground(),
+                    rounded(Color.WHITE, 28, Color.WHITE, 0)));
             LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
             qLp.topMargin = 0;
@@ -863,7 +920,7 @@ public class MainActivity extends Activity {
             browserShieldText.setTextSize(
                     NumberFit.shieldTextSizeSp(shieldTxt.length()));
             browserShieldText.setText(shieldTxt);
-            browserShieldText.setContentDescription("Escudo NavBLOK: "
+            browserShieldText.setContentDescription("Escudo NavShield Pro: "
                     + fmt(tabBlocked) + " bloqueados en esta pestaña, "
                     + fmt(browserBlocked.get()) + " en la sesión");
         }
@@ -912,7 +969,7 @@ public class MainActivity extends Activity {
         updateBrowserChrome(webView == null ? "" : webView.getUrl());
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
         String[][] items = {
-                {"🧩", "Complementos de NavBLOK"},
+                {"🧩", "Complementos de NavShield Pro"},
                 {"🕶", privateMode ? "Modo privado: encendido" : "Modo privado: apagado"},
                 {"⭐", "Guardar favorito"},
                 {"★", "Favoritos"},
@@ -1173,7 +1230,7 @@ public class MainActivity extends Activity {
             titleView.setEllipsize(TextUtils.TruncateAt.END);
             texts.addView(titleView);
             TextView urlView = text(host == null
-                    ? "NavBLOK" : url, 12, GRAY_TEXT, false);
+                    ? "NavShield Pro" : url, 12, GRAY_TEXT, false);
             urlView.setSingleLine(true);
             urlView.setEllipsize(TextUtils.TruncateAt.END);
             urlView.setPadding(0, dp(3), 0, 0);
@@ -1327,7 +1384,7 @@ public class MainActivity extends Activity {
                 + "padding:14px 30px;font-size:16px;font-weight:700'>"
                 + "← Volver</button>"
                 + "<p style='color:#8E8E96;font-size:13px'>Si no vuelve, "
-                + "usa el botón Atrás de NavBLOK.</p>"
+                + "usa el botón Atrás de NavShield Pro.</p>"
                 + "</body></html>";
         return new WebResourceResponse("text/html", "utf-8",
                 new java.io.ByteArrayInputStream(page.getBytes(
@@ -1508,7 +1565,7 @@ public class MainActivity extends Activity {
                 if (index >= 0) closeBrowserTab(index);
             }
 
-            // Permisos web (cámara/micrófono): mensaje claro. NavBLOK
+            // Permisos web (cámara/micrófono): mensaje claro. NavShield Pro
             // no tiene esos permisos de Android, así que se niega
             // explicándolo, nunca en silencio ni página en blanco.
             @Override
@@ -1519,7 +1576,7 @@ public class MainActivity extends Activity {
                         new AlertDialog.Builder(MainActivity.this)
                                 .setTitle("Permiso de la página")
                                 .setMessage("Esta página pide usar tu "
-                                        + "cámara o micrófono. NavBLOK no "
+                                        + "cámara o micrófono. NavShield Pro no "
                                         + "tiene ese permiso, así que no se "
                                         + "lo di. La página sigue cargando "
                                         + "sin eso.")
@@ -1577,7 +1634,7 @@ public class MainActivity extends Activity {
                                         new android.content.ContentValues();
                                 values.put(android.provider.MediaStore
                                         .Images.Media.TITLE,
-                                        "NavBLOK " + System.currentTimeMillis());
+                                        "NavShield Pro " + System.currentTimeMillis());
                                 values.put(android.provider.MediaStore
                                         .Images.Media.MIME_TYPE, "image/jpeg");
                                 cameraPhotoUri = getContentResolver().insert(
@@ -1687,7 +1744,7 @@ public class MainActivity extends Activity {
                         return blockedPageResponse(
                                 "Sitio peligroso bloqueado",
                                 security ? host : wrappedHost,
-                                "NavBLOK bloqueó este sitio porque está en "
+                                "NavShield Pro bloqueó este sitio porque está en "
                                         + "la lista de seguridad: puede ser "
                                         + "una página falsa que roba "
                                         + "contraseñas o que mina con tu "
@@ -1697,7 +1754,7 @@ public class MainActivity extends Activity {
                         return blockedPageResponse(
                                 "Sitio de apuestas bloqueado",
                                 casino ? host : wrappedHost,
-                                "NavBLOK bloqueó este sitio de apuestas "
+                                "NavShield Pro bloqueó este sitio de apuestas "
                                         + "o casino. Si de verdad quieres "
                                         + "entrar, pausa el bloqueador "
                                         + "5 minutos en Inicio.");
@@ -1736,7 +1793,7 @@ public class MainActivity extends Activity {
                         "Conexión no segura",
                         "El certificado de este sitio no es válido. "
                                 + "Podría ser una página falsa, así que "
-                                + "NavBLOK no la cargó. Si es tu banco o "
+                                + "NavShield Pro no la cargó. Si es tu banco o "
                                 + "una red social, mejor entra desde su "
                                 + "app oficial."));
             }
@@ -1819,7 +1876,7 @@ public class MainActivity extends Activity {
                 String fileName = URLUtil.guessFileName(url,
                         contentDisposition, mimeType);
                 req.setTitle(fileName);
-                req.setDescription("Descarga de NavBLOK");
+                req.setDescription("Descarga de NavShield Pro");
                 try {
                     req.setDestinationInExternalPublicDir(
                             android.os.Environment.DIRECTORY_DOWNLOADS,
@@ -1874,13 +1931,13 @@ public class MainActivity extends Activity {
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(8), dp(6), dp(4), dp(6));
-        topBar.setBackgroundColor(Color.parseColor("#161617"));
+        topBar.setBackgroundColor(Color.parseColor("#121216"));
 
         browserShieldText = text("🛡 0", 13, GOLD_LIGHT, true);
         browserShieldText.setGravity(Gravity.CENTER);
         autoSizeNumber(browserShieldText, 9, 13);
         browserShieldText.setContentDescription(
-                "Escudo NavBLOK: anuncios bloqueados en el navegador");
+                "Escudo NavShield Pro: anuncios bloqueados en el navegador");
         browserShieldText.setBackground(rounded(
                 SURFACE_2, 999, Color.parseColor("#8A6D1F"), 1));
         LinearLayout.LayoutParams shieldLp =
@@ -1956,7 +2013,7 @@ public class MainActivity extends Activity {
 
         // Contenedor de pestañas: solo se ve la activa.
         webContainer = new FrameLayout(this);
-        webContainer.setBackgroundColor(Color.WHITE);
+        webContainer.setBackgroundColor(BG);
         LinearLayout.LayoutParams webLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         webContainer.setLayoutParams(webLp);
@@ -1970,7 +2027,7 @@ public class MainActivity extends Activity {
         bottomBar.setOrientation(LinearLayout.HORIZONTAL);
         bottomBar.setGravity(Gravity.CENTER);
         bottomBar.setPadding(dp(8), dp(2), dp(8), dp(2));
-        bottomBar.setBackgroundColor(Color.parseColor("#161617"));
+        bottomBar.setBackgroundColor(Color.parseColor("#121216"));
         browserBackButton = browserIconButton("‹", "Atrás", 30);
         browserBackButton.setOnClickListener(v -> {
             if (webView.canGoBack()) webView.goBack();
@@ -2005,36 +2062,12 @@ public class MainActivity extends Activity {
 
     private void loadBrowserHome() {
         if (webView == null) return;
-        String home = "<html><head><meta name='viewport' "
-                + "content='width=device-width, initial-scale=1'></head>"
-                + "<body style='background:#0E0E11;color:#fff;"
-                + "font-family:sans-serif;text-align:center;"
-                + "padding:52px 24px'>"
-                + "<div style='width:84px;height:84px;margin:0 auto;"
-                + "border-radius:50%;background:#3A2F10;"
-                + "line-height:84px;font-size:40px'>🛡</div>"
-                + "<div style='font-size:54px;font-weight:700;"
-                + "margin:18px 0 2px'>" + fmt(browserBlocked.get()) + "</div>"
-                + "<div style='color:#B9B9C0;font-size:14px'>anuncios y "
-                + "rastreadores bloqueados en el navegador</div>"
-                + "<div style='display:inline-block;margin-top:18px;"
-                + "background:#1C1C20;border:1px solid #34343B;"
-                + "border-radius:999px;padding:10px 18px;"
-                + "color:#F2D57E;font-size:14px'>💾 "
-                + SavingsPolicy.formatData(browserBlocked.get())
-                + " · ⏱ " + SavingsPolicy.formatTime(browserBlocked.get())
-                + " ahorrados (estimado)</div>"
-                + "<h1 style='color:#fff;font-size:23px;margin:38px 0 6px'>"
-                + "Navegador NavBLOK</h1>"
-                + "<p style='color:#B9B9C0;line-height:1.5'>Navega sin "
-                + "anuncios ni rastreadores.<br>100% gratis, sin pagos.</p>"
-                + (privateMode
-                    ? "<p style='color:#F2D57E'>🕶 Modo privado encendido: "
-                      + "no se guarda historial. Al salir se borran "
-                      + "cookies, caché y datos de esta sesión.</p>"
-                    : "")
-                + "<p style='color:#8E8E96'>Escribe arriba un sitio o lo que "
-                + "quieras buscar.</p></body></html>";
+        // v4.2: página de inicio tipo app de tienda — buscador grande,
+        // sitios top y estadísticas de protección con cifras reales.
+        String home = BrowserHomePolicy.homeHtml(
+                Stats.totalCount(this), Stats.todayCount(this),
+                browserBlocked.get(), privateMode,
+                Prefs.searchIndex(this));
         webView.loadDataWithBaseURL("about:blank", home,
                 "text/html", "utf-8", null);
         if (urlInput != null) urlInput.setText("");
@@ -2131,7 +2164,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Borrar datos del navegador")
                 .setMessage("Se borran cookies, historial, caché y datos "
-                        + "de sitios del navegador NavBLOK. "
+                        + "de sitios del navegador NavShield Pro. "
                         + "Tu contador y ajustes no se tocan.")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Borrar", (d, w) -> {
@@ -2276,13 +2309,13 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(22), dp(8), dp(22), dp(16));
         box.addView(hint("Poderes extra para el navegador, hechos en "
-                + "NavBLOK. Gratis y sin tienda de extensiones."));
+                + "NavShield Pro. Gratis y sin tienda de extensiones."));
 
         addonSwitch(box, "⚡ Anuncios rapidísimos",
                 "En videos web, si sale un anuncio lo silencia, lo pone "
                 + "rapidísimo y pulsa Saltar cuando se puede. Al terminar "
                 + "vuelve a la velocidad y volumen normales. Solo en el "
-                + "navegador de NavBLOK, no en apps oficiales.",
+                + "navegador de NavShield Pro, no en apps oficiales.",
                 Prefs.addonFastAds(this), (button, checked) -> {
                     Prefs.setAddonFastAds(this, checked);
                     runPageScript(BrowserAddons.fastAdsScript(checked));
@@ -2365,7 +2398,7 @@ public class MainActivity extends Activity {
 
         scroll.addView(box);
         addonsDialog = new AlertDialog.Builder(this)
-                .setTitle("🧩 Complementos de NavBLOK")
+                .setTitle("🧩 Complementos de NavShield Pro")
                 .setView(scroll)
                 .setPositiveButton("Listo", null)
                 .show();
@@ -2476,7 +2509,7 @@ public class MainActivity extends Activity {
                 Prefs.latestApkUrl(this));
         boolean newer = state > 0;
         String msg = newer
-                ? "NavBLOK " + latest.replace("v", "")
+                ? "NavShield Pro " + latest.replace("v", "")
                         + " ya está lista. Tienes la " + current
                         + ". Un toque y se descarga e instala."
                 : "Tienes la versión " + current + ".";
@@ -2545,13 +2578,13 @@ public class MainActivity extends Activity {
             return;
         }
         if (state == 2) { openReleasePage(); return; }
-        // Android pide permiso para instalar desde NavBLOK, una sola vez.
+        // Android pide permiso para instalar desde NavShield Pro, una sola vez.
         if (Build.VERSION.SDK_INT >= 26
                 && !getPackageManager().canRequestPackageInstalls()) {
             pendingUpdateAfterPermission = true;
             new AlertDialog.Builder(this)
                     .setTitle("Permiso para instalar")
-                    .setMessage("Android te va a pedir permitir que NavBLOK "
+                    .setMessage("Android te va a pedir permitir que NavShield Pro "
                             + "instale su actualización. Actívalo y al volver "
                             + "la descarga sigue sola.")
                     .setNegativeButton("Ahora no",
@@ -2604,7 +2637,7 @@ public class MainActivity extends Activity {
                 }
                 try {
                     Uri uri = Uri.parse("content://" + ApkProvider.AUTHORITY
-                            + "/NavBLOK.apk");
+                            + "/NavShieldPro.apk");
                     Intent install = new Intent(Intent.ACTION_VIEW)
                             .setDataAndType(uri,
                                     "application/vnd.android.package-archive")
@@ -2742,6 +2775,8 @@ public class MainActivity extends Activity {
     private LinearLayout buildLog() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.addView(screenTitle("Registro",
+                "Lo que NavShield Pro ha bloqueado por ti"));
 
         LinearLayout statsCard = card();
         statsCard.addView(cardTitle("🛡", "Estadísticas"));
@@ -2788,7 +2823,7 @@ public class MainActivity extends Activity {
         root.addView(undoCard);
 
         LinearLayout topCard = card();
-        topCard.addView(cardTitle("🏆", "Lo que más se bloquea (en total)"));
+        topCard.addView(cardTitle("🏆", "Lo que más se bloquea"));
         topBox = new LinearLayout(this);
         topBox.setOrientation(LinearLayout.VERTICAL);
         topBox.setPadding(0, dp(8), 0, 0);
@@ -2969,7 +3004,7 @@ public class MainActivity extends Activity {
         if (offer == DomainActionPolicy.OFFER_BLOCK) {
             builder.setMessage(message + "\n\nSi lo bloqueas, este sitio "
                     + "y sus subdominios dejarán de cargar en tus apps "
-                    + "y en el navegador NavBLOK.");
+                    + "y en el navegador NavShield Pro.");
             builder.setPositiveButton("Bloquear", (d, w) -> {
                 // Si un padre está en lista blanca, esa entrada anula
                 // el bloqueo del subdominio: se quita (Deshacer la
@@ -3082,10 +3117,12 @@ public class MainActivity extends Activity {
     private LinearLayout buildSettings() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.addView(screenTitle("Ajustes",
+                "Tu bloqueo, a tu manera"));
 
         // App: versión y actualización desde GitHub
         LinearLayout appCard = card();
-        appCard.addView(cardTitle("🚀", "NavBLOK "
+        appCard.addView(cardTitle("🚀", "NavShield Pro "
                 + AppUpdater.currentVersion(this)));
         appCard.addView(hint("Actualización desde la app: un toque descarga "
                 + "la versión nueva de tu GitHub y abre el instalador de "
@@ -3204,7 +3241,7 @@ public class MainActivity extends Activity {
         learnSwitch.setOnCheckedChangeListener((b, checked) -> {
             Prefs.setLearnOn(this, checked);
             Toast.makeText(this, checked
-                    ? "NavBLOK aprende en tu teléfono. Nada se manda a internet."
+                    ? "NavShield Pro aprende en tu teléfono. Nada se manda a internet."
                     : "Aprendizaje apagado.", Toast.LENGTH_LONG).show();
         });
         learnRow.addView(learnSwitch);
@@ -3288,7 +3325,7 @@ public class MainActivity extends Activity {
         dnsCard.addView(dohRow);
         dnsCard.addView(hint("Tus consultas viajan cifradas y ni tu compañía "
                 + "ve qué sitios buscas. Apagado por defecto; si el cifrado "
-                + "falla, NavBLOK usa el DNS normal para no dejarte sin internet."));
+                + "falla, NavShield Pro usa el DNS normal para no dejarte sin internet."));
         LinearLayout antiRow = new LinearLayout(this);
         antiRow.setOrientation(LinearLayout.HORIZONTAL);
         antiRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -3312,12 +3349,12 @@ public class MainActivity extends Activity {
         dnsCard.addView(antiRow);
         dnsCard.addView(hint("Algunos navegadores con DNS seguro se "
                 + "brincaban el bloqueo. Esto frena solo los nombres e IPs "
-                + "de ese DNS cifrado para que caigan al filtro de NavBLOK, "
+                + "de ese DNS cifrado para que caigan al filtro de NavShield Pro, "
                 + "sin tocar tu internet normal. Si una prueba sigue baja: "
                 + "en tu navegador abre Ajustes → Privacidad y seguridad → "
                 + "Usar DNS seguro → Desactivado, cierra y abre el navegador "
                 + "y repite la prueba. También prueba en el navegador de "
-                + "NavBLOK, donde el escudo cuenta los bloqueados."));
+                + "NavShield Pro, donde el escudo cuenta los bloqueados."));
         Button browserSettings = goldButton("Abrir ajustes de red");
         browserSettings.setOnClickListener(v -> openVpnOrNetworkSettings());
         dnsCard.addView(browserSettings);
@@ -3364,12 +3401,12 @@ public class MainActivity extends Activity {
         bootCard.addView(hint("Al prender tu teléfono, el bloqueador se enciende solo."));
         root.addView(bootCard);
 
-        // Aviso: bloqueo sin VPN corta el internet al apagar NavBLOK
+        // Aviso: bloqueo sin VPN corta el internet al apagar NavShield Pro
         LinearLayout netCard = card();
         netCard.addView(cardTitle("📶", "Si se va el internet"));
-        TextView netHint = text("En Ajustes del teléfono \u2192 VPN \u2192 NavBLOK, "
+        TextView netHint = text("En Ajustes del teléfono \u2192 VPN \u2192 NavShield Pro, "
                 + "NO actives \u201cBloquear conexiones sin VPN\u201d: si está activo, "
-                + "al apagar NavBLOK tu teléfono se queda sin internet. "
+                + "al apagar NavShield Pro tu teléfono se queda sin internet. "
                 + "Déjalo apagado.", 12, GRAY_TEXT, false);
         netHint.setPadding(0, dp(4), 0, 0);
         netHint.setLineSpacing(dp(3), 1.0f);
@@ -3406,19 +3443,19 @@ public class MainActivity extends Activity {
         LinearLayout aboutCard = card();
         ImageView aboutLogo = new ImageView(this);
         aboutLogo.setImageResource(R.drawable.ic_launcher_foreground);
-        aboutLogo.setContentDescription("Logo de NavBLOK");
+        aboutLogo.setContentDescription("Logo de NavShield Pro");
         LinearLayout.LayoutParams aboutLogoLp =
                 new LinearLayout.LayoutParams(dp(64), dp(64));
         aboutLogoLp.gravity = Gravity.CENTER_HORIZONTAL;
         aboutLogo.setLayoutParams(aboutLogoLp);
         aboutCard.addView(aboutLogo);
-        TextView aboutTitle = text("Acerca de", 13, GOLD, true);
+        TextView aboutTitle = text("NavShield Pro", 20, Color.WHITE, true);
         aboutTitle.setGravity(Gravity.CENTER);
         aboutCard.addView(aboutTitle);
         TextView about = text(
-                "NavBLOK" + "\n" + "Navegador sin anuncios y bloqueador para todo el teléfono, gratis" + "\n"
+                "NavShield Pro" + "\n" + "Navegador sin anuncios y bloqueador para todo el teléfono, gratis" + "\n"
                 + "Bloqueador de anuncios para todo el teléfono" + "\n"
-                + "Creador: Edgar Giovani Escamilla" + "\n"
+                + "Creador: Edgar Giovani Escamilla (@_egxgio)" + "\n"
                 + "Proyecto personal en desarrollo." + "\n"
                 + "Desarrollado en Java para Android" + "\n"
                 + "(Android SDK \u00b7 VpnService)" + "\n"
@@ -3673,13 +3710,13 @@ public class MainActivity extends Activity {
 
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.ic_launcher_foreground);
-        logo.setContentDescription("Logo de NavBLOK");
+        logo.setContentDescription("Logo de NavShield Pro");
         LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(110), dp(110));
         logoLp.gravity = Gravity.CENTER_HORIZONTAL;
         logo.setLayoutParams(logoLp);
         box.addView(logo);
 
-        TextView title = text("Bienvenido a NavBLOK", 24, GOLD, true);
+        TextView title = text("Bienvenido a NavShield Pro", 24, GOLD, true);
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, dp(10), 0, 0);
         box.addView(title);
@@ -3828,7 +3865,7 @@ public class MainActivity extends Activity {
                                         data.getExtras().get("data");
                         String path = android.provider.MediaStore.Images
                                 .Media.insertImage(getContentResolver(),
-                                        bitmap, "NavBLOK foto", null);
+                                        bitmap, "NavShield Pro foto", null);
                         if (path != null) results = new Uri[]{Uri.parse(path)};
                     } catch (Exception ignored) {}
                 }
@@ -4043,8 +4080,8 @@ public class MainActivity extends Activity {
         }
         if (lockdown) {
             warnText.setText("⚠ Tienes activo \u201cBloquear conexiones sin VPN\u201d. "
-                    + "Apágalo en Ajustes \u2192 VPN \u2192 NavBLOK, "
-                    + "o te quedas sin internet al apagar NavBLOK.");
+                    + "Apágalo en Ajustes \u2192 VPN \u2192 NavShield Pro, "
+                    + "o te quedas sin internet al apagar NavShield Pro.");
             warnButton.setText("Abrir ajustes de VPN");
             warnCard.setVisibility(View.VISIBLE);
         } else if (privDns) {

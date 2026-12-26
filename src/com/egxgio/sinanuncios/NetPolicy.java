@@ -6,7 +6,7 @@ import java.util.List;
 
 /**
  * Decisiones puras de conectividad (sin Android) para poder probarlas en JVM.
- * Regla central: NavBLOK nunca debe dejar al teléfono sin internet en silencio.
+ * Regla central: NavShield Pro nunca debe dejar al teléfono sin internet en silencio.
  */
 final class NetPolicy {
     static final int DESIRED_OFF = 0;
@@ -75,7 +75,7 @@ final class NetPolicy {
     // DNS-over-HTTPS contra estos nombres y saltarse el filtro local.
     // Bloquear SOLO el nombre
     // del endpoint DoH hace que el navegador caiga al DNS del sistema,
-    // que sí pasa por NavBLOK. No se bloquean los servicios raíz:
+    // que sí pasa por NavShield Pro. No se bloquean los servicios raíz:
     // google.com, cloudflare.com, quad9.net u opendns.com siguen vivos.
     static final String[] DOH_DOMAINS = {
             "dns.google",
@@ -112,7 +112,7 @@ final class NetPolicy {
     // caché sin preguntar el nombre. Solo IPs públicas y estables de
     // servicios DNS conocidos; el túnel rutea únicamente estas /32 y
     // /128 y corta TCP/UDP 443 hacia ellas. Nunca tráfico general y
-    // nunca el DNS 53 protegido que usa NavBLOK para reenviar.
+    // nunca el DNS 53 protegido que usa NavShield Pro para reenviar.
     static final String[] DOH_IPS_V4 = {
             "8.8.8.8", "8.8.4.4",                 // Google
             "1.1.1.1", "1.0.0.1",                 // Cloudflare
@@ -168,7 +168,7 @@ final class NetPolicy {
      * hacia IP DNS/DoH conocida. Con anti-salto apagado ese tráfico
      * ni siquiera se rutea al túnel (pasa fuera, como pidió el
      * usuario al apagarlo); antes el 53/853 se cortaba igual.
-     * Excepción: el DNS falso de NavBLOK (10.0.0.1 / fd00::1) es
+     * Excepción: el DNS falso de NavShield Pro (10.0.0.1 / fd00::1) es
      * nuestro propio túnel: su TCP se rechaza rápido siempre para
      * que el sistema caiga a DNS normal dentro del túnel, sin colgar.
      */

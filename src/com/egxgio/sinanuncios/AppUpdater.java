@@ -16,7 +16,7 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Revisa si hay una versión nueva de NavBLOK en GitHub Releases
+ * Revisa si hay una versión nueva de NavShield Pro en GitHub Releases
  * (Edgarftnx00/navblok, API pública, sin cuenta). Nunca instala solo:
  * avisa y el usuario decide descargar e instalar.
  *
@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * o corrupta jamás se abre en el instalador.
  */
 public final class AppUpdater {
-    static final String CURRENT_VERSION = "4.1";
+    static final String CURRENT_VERSION = "4.2";
     private static final String API_URL =
             "https://api.github.com/repos/Edgarftnx00/navblok/releases/latest";
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
@@ -92,7 +92,7 @@ public final class AppUpdater {
     /**
      * Verifica un APK ya descargado antes de abrir el instalador.
      * Devuelve null si está completo y es una versión mayor de
-     * NavBLOK; si no, borra el archivo parcial y devuelve el mensaje
+     * NavShield Pro; si no, borra el archivo parcial y devuelve el mensaje
      * de reintentar. expectedBytes = Content-Length (<=0 si no se sabe).
      */
     public static String verifyDownloadedApk(Context ctx, File apk,
@@ -149,15 +149,15 @@ public final class AppUpdater {
                 || !apkUrl.toLowerCase(Locale.US).endsWith(".apk")) {
             throw new IOException(RETRY_MESSAGE);
         }
-        File part = new File(ctx.getCacheDir(), "NavBLOK.apk.part");
-        File dest = new File(ctx.getCacheDir(), "NavBLOK.apk");
+        File part = new File(ctx.getCacheDir(), "NavShieldPro.apk.part");
+        File dest = new File(ctx.getCacheDir(), "NavShieldPro.apk");
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(apkUrl).openConnection();
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(60000);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "NavBLOK/4.1 (Android)");
+            conn.setRequestProperty("User-Agent", "NavShieldPro/4.2 (Android)");
             if (conn.getResponseCode() != 200) {
                 throw new IOException(RETRY_MESSAGE);
             }
@@ -212,7 +212,7 @@ public final class AppUpdater {
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);
         conn.setRequestProperty("Accept", "application/vnd.github+json");
-        conn.setRequestProperty("User-Agent", "NavBLOK/4.1 (Android)");
+        conn.setRequestProperty("User-Agent", "NavShieldPro/4.2 (Android)");
         if (conn.getResponseCode() != 200) {
             throw new Exception("HTTP " + conn.getResponseCode());
         }

@@ -20,7 +20,7 @@
     </queries>
 
     <application
-        android:label="NavBLOK"
+        android:label="NavShield Pro"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar"
@@ -74,7 +74,7 @@
         <receiver
             android:name=".EgxWidget"
             android:exported="true"
-            android:label="NavBLOK">
+            android:label="NavShield Pro">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="android.intent.action.DATE_CHANGED" />

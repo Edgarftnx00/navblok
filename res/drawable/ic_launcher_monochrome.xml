@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- NavBLOK monocromo: escudo con la N recortada -->
+<!-- NavShield Pro monocromo v4.2: escudo con AD tachado, una tinta -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -8,5 +8,5 @@
     <path
         android:fillColor="#FFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M54,15 L81,24.5 L81,52 C81,71 70,85.5 54,93 C38,85.5 27,71 27,52 L27,24.5 Z M43.5,72.5 L43.5,35.5 L50.5,35.5 L61.5,58 L61.5,35.5 L68.5,35.5 L68.5,72.5 L61.5,72.5 L50.5,50 L50.5,72.5 Z" />
+        android:pathData="M54,17 C66,20.5 76,23 85,26.5 L85,51 C85,70 72.5,84.5 54,93 C35.5,84.5 23,70 23,51 L23,26.5 C32,23 42,20.5 54,17 Z M54,23.5 C64,26.3 72,28.4 79,31 L79,51 C79,66.5 69,78.5 54,86 C39,78.5 29,66.5 29,51 L29,31 C36,28.4 44,26.3 54,23.5 Z M37.5,32.8 L78.7,74 L73.5,79.2 L32.3,38 Z" />
 </vector>
