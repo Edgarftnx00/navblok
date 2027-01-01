@@ -5,34 +5,111 @@ Solo intercepta consultas DNS (UDP 53): bloquea dominios de anuncios y
 rastreadores con NXDOMAIN y reenvía el resto al DNS elegido (Cloudflare/Google/Quad9).
 El resto del tráfico no pasa por la VPN.
 
-- Paquete: `com.egxgio.sinanuncios`, versión 4.2.1, minSdk 26, targetSdk 34.
+- Paquete: `com.egxgio.sinanuncios`, versión 4.3, minSdk 26, targetSdk 34.
 - Lista de bloqueo: `assets/blocklist.txt` (114,937 dominios en v1.3, actualizable en línea desde v2.0),
   fusión de StevenBlack/hosts + OISD small (descargadas el 2026-12-23)
   + `extra-blocklist.txt` propia, deduplicada y podada con
   `merge_lists.py` (bloqueo por sufijo).
 - Sin librerías externas, solo framework Android. UI en español, negro/dorado.
-- APK final: `~/workspace/your_files/NavShieldPro.apk` (+ `NavShieldPro.zip` de respaldo) (firmado con
-  `debug.keystore` de este proyecto; guardar esa llave para futuras versiones).
+- APK final: `NavShieldPro.apk` en cada release (+ `NavShieldPro.zip`
+  de respaldo con el mismo APK).
+  La llave de firma vive FUERA del proyecto/repo, nunca se sube ni
+  se comparte: quien tenga esa llave puede firmar actualizaciones
+  como si fuera Edgar.
 
 Historial completo desde la v1.0, con los renombres BLOK by EGX → NavBLOK → NavShield Pro y el cambio de nombre y logo por recomendaciones: ver `HISTORIAL.md`.
 
 ## Recompilar
 
-Herramientas en `~/workspace/android-tools/` (JDK 17 + platform/build-tools 34).
-Solo correr:
+Sin Gradle: `build.sh` compila con aapt2 + javac + d8 + zipalign +
+apksigner. Necesitas JDK 17 y Android SDK platform/build-tools 34,
+y tu propia llave de firma fuera del repo (el script lee su ruta de
+`NAVSHIELD_KEYSTORE` / `NAVSHIELD_KS_PASS_FILE` o de
+`~/.config/navshield-pro/`; sin esa llave no firma, a propósito).
+Con las herramientas en `~/workspace/android-tools/`:
 
 ```bash
-~/workspace/egx-sin-anuncios/build.sh
+./build.sh
 ```
 
 ## Limitaciones honestas
 
 - No quita anuncios dentro de apps oficiales de video/redes (vienen de
-  sus propios dominios); en el navegador NavShield Pro sí puede acelerar y
-  saltar anuncios web cuando el reproductor lo permite.
+  sus propios dominios); en el navegador NavShield Pro limpia los
+  anuncios de los datos del reproductor web y, si alguno se escapa,
+  lo silencia, lo acelera y salta cuando el reproductor lo permite.
+  Ningún bloqueador de navegador puede prometer el 100% siempre: los
+  reproductores cambian y a veces un anuncio puede colarse.
 - Android permite una sola VPN a la vez: no va junto con Proton/WARP.
-- DNS cifrado (DoH/DoT) dentro de apps puede saltarse el filtro.
-- No probada en emulador ni en el HONOR todavía; lógica DNS sí probada en JVM.
+- DNS cifrado (DoH/DoT) dentro de apps puede saltarse el filtro si
+  usa un endpoint desconocido, IP directa o su propio túnel: el
+  anti-salto cubre endpoints conocidos, no promete cierre total.
+- Anuncios del mismo dominio que el contenido/app oficial pueden no
+  separarse por DNS sin romper el servicio.
+- La lista embebida deriva de StevenBlack + OISD small y la semilla
+  de seguridad de NoCoin + OpenPhish: ver `NOTICE.md` y revisar los
+  términos vigentes antes de redistribuir o publicar en tienda.
+
+## Novedades v4.3 (video flotante, segundo plano y bloqueo fuerte)
+
+- **Video ya no se pausa solo**: corregida la causa de que un video
+  web se pausara sin tocar nada (la app pedía el foco de audio en
+  primer plano y se lo robaba al reproductor). Ahora el foco solo se
+  pide al pasar a segundo plano, una pérdida corta de foco no pausa
+  y al volver se reanuda; el anuncio solo se acelera/silencia con
+  marca visible en su propio reproductor, sin tocar el video
+  principal en caso de duda, y los latidos del reproductor ya no se
+  bloquean.
+- **Navegador más firme**: si el motor de una pestaña muere, esa
+  pestaña se reabre en su misma página sin cerrar la app; atrás ya
+  no cae en página en blanco, recargar en inicio recarga inicio, los
+  enlaces a otra app con página de respaldo abren esa página, todo
+  sitio público sube a conexión segura (la red local de tu casa
+  sigue abriendo), el video protegido con DRM reproduce sin diálogo
+  falso, y los errores del sitio avisan sin pisar su página.
+- **Incógnito y barra**: incógnito ya no rompe sitios que necesitan
+  almacenamiento temporal de sesión (se sigue borrando al salir), y
+  la barra entiende direcciones como `//sitio.com`, `sitio.com.`,
+  `localhost:8080` y la IP de tu router sin mandarlas al buscador.
+
+Pantalla flotante al salir con un video sonando (y a mano desde el menú del navegador; si el teléfono la tiene apagada para la app, NavShield Pro te lleva al ajuste), reproducción en segundo plano y con pantalla apagada sin anuncios con aviso y botón Detener, y bloqueo fuerte del navegador: anuncios tardíos retirados, ventanas emergentes no pedidas frenadas, superpuestos cerrados, rutas de anuncios conocidas bloqueadas y limpieza de los anuncios que vienen dentro de los datos del reproductor web, sin tocar el video (con silencio + 8x + Saltar como red de seguridad). Pestañas en tarjetas con vista previa y Registro simple con el detalle técnico oculto tras «Ver detalle».
+
+- **Historial con buscador**: busca por título o sitio y borra una
+  página o todo el historial. Favoritos también se quitan uno por uno.
+- **Incógnito reforzado**: claro en el menú, sin historial, Registro
+  ni rastro en NavShield Pro; limpia cookies/datos al entrar y salir.
+  Descargas y capturas que guardes sí quedan en tu teléfono.
+- **Que tu proveedor no vea los sitios**: DNS cifrado encendido por
+  defecto. Tu proveedor no ve los sitios que visitas en las consultas
+  DNS; el servidor DNS elegido sí las recibe cifradas para responder.
+  Si falla, usa DNS normal solo para no dejarte sin internet.
+- **Captura de página completa**: guarda la página entera en tu
+  galería y compártela desde el aviso. Páginas gigantes se recortan
+  por tamaño seguro.
+- **Contraseñas en tu teléfono**: solo si tú quieres, cifradas sin
+  nube y con tu huella, PIN o patrón. No se autocompletan solas en
+  esta versión; tú copias y pegas. Sin recuperación si borras la app.
+- **Modo noche programado**: oscurece páginas solo en tu horario.
+- **Aviso de página falsa**: antes de meter contraseña, avisa si el
+  sitio parece falso (sin candado, IP, nombre parecido a banco/red).
+  Ayuda a revisar; no garantiza que un sitio sea seguro.
+- **Interfaz pulida nivel tienda**: Inicio, Navegador, Registro,
+  Ajustes, Complementos, historial, Incógnito, bóveda y pestañas
+  limpios y ordenados en negro/dorado, tarjetas, íconos propios sin
+  emojis, letra que se achica sola para no partir ni cortar palabras
+  y secciones desplegables cerradas. Captura completa y Contraseñas
+  también están en Complementos.
+- **Seguridad reforzada tras ataques**: DNS valida respuestas y
+  destinos (CNAME a rastreadores y rebinding a red local fuera),
+  nombres locales no salen al DNS público, listas no pueden tumbar
+  sufijos como `github.io`/`com.mx`, actualización solo acepta el
+  APK exacto de Edgar con la misma firma, descargas piden
+  confirmación (más aviso si puede instalar/ejecutar), permisos web
+  se niegan por origen, WebRTC/portapapeles de páginas frenados y
+  Registro con botón **Borrar Registro** y máximo 24 horas.
+- **Privacidad y créditos claros**: sin rastreo propio; qué guarda y
+  qué sale a internet está en `PRIVACY.md`, y créditos/licencias de
+  listas en `NOTICE.md`.
 
 ## Novedades v4.2.1 (logos e íconos propios)
 
@@ -209,7 +286,7 @@ Auditoría completa de la v4.0: privado sin rastro, no enciende solo tras reinic
   los navegadores caigan al DNS filtrado. Interruptor en Ajustes →
   Servidor DNS, encendido por defecto; Google, Cloudflare y demás
   servicios raíz no se bloquean, y la lista blanca del usuario manda.
-  Chrome puede tardar unos segundos en caer; si sigue bajo, apaga su
+  Ese navegador puede tardar unos segundos en caer; si sigue bajo, apaga su
   DNS seguro o prueba en el navegador de NavBLOK.
 - La lista sigue cubriendo los 126 hosts de la prueba
   adblock.turtlecute.org (126/130, el techo con DNS; 4 son cosméticos/
@@ -244,7 +321,7 @@ Auditoría completa de la v4.0: privado sin rastro, no enciende solo tras reinic
 
 Nueva sección **Complementos de NavBLOK** en el navegador: poderes
 extra hechos en la app, gratis, sin tienda y sin extensiones de
-Chrome. Modo oscuro en páginas (reversible), quitar huecos de
+otros navegadores. Modo oscuro en páginas (reversible), quitar huecos de
 anuncios bloqueados, velocidad de video 1x/1.5x/2x, traducir la
 página a español con el traductor web público de Google (la dirección
 se manda a ese traductor; páginas con sesión pueden no traducirse) y

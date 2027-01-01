@@ -11,8 +11,10 @@ Edgar estaba cansado de los anuncios que le salían en el teléfono y
 decidió hacer su propia app para bloquearlos, en vez de depender de
 servicios de otros. La app usa una VPN local: el filtro trabaja
 dentro del teléfono, interceptando solo las consultas DNS y
-bloqueando los dominios de anuncios y rastreadores. Nada sale del
-teléfono y no cambia la IP ni el país (no es una VPN de otro país).
+bloqueando los dominios de anuncios y rastreadores. El filtro trabaja en el teléfono y no cambia la IP ni el país
+(no es una VPN de otro país); las consultas permitidas van al DNS
+elegido y las páginas/listas que se abren o actualizan salen a
+internet como en cualquier navegador. Ver `PRIVACY.md`.
 
 ## Nombres y logo
 
@@ -225,12 +227,171 @@ anterior conservando contador, ajustes y listas.
   app, y botones que ya no parten palabras (Navegador, Seguridad)
   ni cortan el botón APAGAR.
 
+### v4.3 — video flotante y segundo plano (2027-01-01)
+
+- **Cierre final (beta vc44)**: si el teléfono mata la app durante
+  la pausa de 5 minutos, al vencer la pausa el bloqueador reanuda
+  solo igual (antes esa ruta podía quedarse apagada hasta tocar
+  ENCENDER); y al salir de «esperando red» también prueba el DNS
+  cifrado, para redes que bloquean el DNS normal pero dejan el
+  cifrado. Sin funciones nuevas.
+- **Revisión dura de miércoles (beta vc43)**: los Service Workers
+  de los sitios ya no esquivan el bloqueo (sus peticiones se juzgan
+  igual que las de la página, sin registrar nada en incógnito);
+  dominios con guión bajo, acentos o trucos en el enlace ya se
+  juzgan en vez de pasar sin revisión; el destino escondido en
+  respuestas DNS modernas (SVCB/HTTPS) también se juzga; más
+  endpoints de DNS cifrado de otros navegadores frenados sin tocar
+  sus sitios raíz; IPs locales escritas en formas raras se
+  reconocen como red local; anuncios de video tipo VAST/preroll en
+  el mismo sitio caen por ruta exacta; descargas desde sitios de
+  seguridad/casino ni se confirman y más formatos peligrosos
+  avisan fuerte; una lista truncada en el teléfono se detecta y se
+  re-descarga sin esperar la semana, y el espacio para guardarla
+  se mide de verdad; consultas que se perdían al cambiar de red
+  ahora reintentan al instante; incógnito guarda su marca al
+  instante para no dejar rastro si el teléfono mata la app;
+  contador sin desbordar y fechas futuras que ya no inflan la
+  semana; bienvenida que no reaparece al cerrarla con Atrás y
+  notificaciones que se vuelven a pedir si el diálogo se cortó.
+- **Revisión dura de martes (beta vc42)**: textos de bienvenida
+  honestos (las consultas permitidas van al DNS que elijas);
+  notificaciones se piden una sola vez; si otra VPN tomó el
+  control, ENCENDER pide permiso en vez de apagar en silencio y
+  avisa que Android solo permite una VPN; aviso de DNS privado
+  también apagado y con botón al ajuste correcto; VPN siempre
+  activa ya no pelea con Pausar/APAGAR y avisa en Inicio;
+  listas automáticas solo con WiFi y reintentos con tope (no
+  descargar cada 15 min para siempre); pausa con reloj movido
+  no dura días y tras reiniciar en pausa reanuda sola; widget
+  honesto tras reinicio y medianoche correcta en cambio de
+  horario; Registro y top de dominios caducan de verdad a las
+  24 horas; espera de red con backoff (menos batería); bóveda
+  no pierde lo tecleado si hay error y avisa sin cortar
+  usuario/sitio largos; contraseña copiada se limpia al salir;
+  pestañas guardadas sin tokens; descargas sin filtrar tu
+  sesión en redirecciones; favoritos no se muestran en
+  incógnito y se avisa que las pestañas se recargan al salir;
+  limpieza completa de datos web al reabrir; apps excluidas
+  desinstaladas ya no quedan excluidas fantasma; actualización
+  sin espacio lo dice claro; enlaces de otras apps y texto
+  compartido abren en NavShield Pro; memoria baja suelta
+  caché/miniaturas sin tumbar el túnel; captura/foto en
+  Android 8-9 con permiso solo para esas versiones.
+- **Revisión dura de lunes (beta vc41)**: al instalar encima el
+  bloqueador revive solo y el widget ya no miente; historial y
+  barra nunca guardan ni enseñan tu usuario/clave ni cambian de
+  sitio por un @ en el enlace; rutas de anuncio por segmentos
+  exactos (ya no se evaden con trucos en el enlace ni tumban
+  artículos); bloqueo fuerte desde que la página empieza a cargar,
+  con WebSocket y precargas de redes de anuncios frenados y
+  subdominios tipo adserver del propio sitio bloqueados; tu lista
+  blanca manda también contra CNAME; una pausa corrupta ya no es
+  eterna ni se extiende con doble toque; datos guardados enormes
+  o corruptos no congelan la app; captura sin doble toque ni
+  huérfanos en galería; letra grande del sistema ya no corta las
+  cifras; teclado ya no tapa las barras; pantalla dividida con
+  diálogos a la medida de la ventana; actualización semanal de
+  listas solo con WiFi también en instalaciones que ya la tenían;
+  y el actualizador acepta correcciones con el mismo nombre de
+  versión si el número interno es mayor.
+- **Revisión dura de domingo (beta vc40)**: una página ya no puede
+  mandarte sin cifrar ni a tu red local (router) por redirección;
+  el anti-rebinding cubre IPs escondidas y respuestas DNS rotas;
+  casino bloqueado también por DNS aunque una descarga falle; el
+  DNS cifrado ya no se degrada a claro por un solo error del
+  servidor; incógnito no deja Service Workers nuevos; un anuncio
+  en un marco ya no puede fingir un video ni disparar avisos;
+  Atrás en Inicio ya no oscila; el servicio de video se apaga al
+  navegar fuera o al terminar; la pausa de 5 minutos reanuda con
+  pantalla apagada; la bóveda se bloquea de verdad a los 2
+  minutos; la captura completa ya no congela la app; menos
+  batería (guardado espaciado, listas solo con WiFi) y bienvenida
+  con Empezar siempre visible.
+
+- **Video ya no se pausa solo (beta vc39)**: la app ya no pide el
+  foco de audio en primer plano (se lo robaba al reproductor y el
+  video se pausaba solo); solo al pasar a segundo plano. Anuncio
+  solo con marca visible en su reproductor, latidos del
+  reproductor sin bloquear y poda de anuncios solo en el endpoint
+  del reproductor con respuesta JSON.
+- **Navegador firme (beta vc39)**: motor de pestaña muerto se
+  reabre en su página sin cerrar la app, atrás/recargar sin blanco,
+  enlaces a otra app con respaldo web, http público sube a https
+  con red local permitida, DRM sin diálogo falso, errores HTTP con
+  aviso sin pisar la página, incógnito con almacenamiento temporal
+  de sesión y barra que entiende `//sitio.com`, `sitio.com.`,
+  `localhost:8080` e IP local.
+- Pantalla flotante (picture-in-picture) al salir de la app con un
+  video sonando en el navegador, y a mano desde el menú del
+  navegador; en flotante solo se ve el video, sin barras.
+- El video sigue sonando en segundo plano y con la pantalla
+  apagada, sin anuncios, con notificación y botón Detener (en
+  privado el aviso es genérico). Interruptor en Complementos.
+- Bloqueo fuerte del navegador: anuncios que aparecen tras cargar
+  retirados, ventanas emergentes no pedidas frenadas, anuncios
+  superpuestos cerrados y rutas de anuncios conocidas bloqueadas
+  aunque vengan del propio sitio, sin tocar el video.
+- Anuncios de video: limpieza de los anuncios dentro de los datos
+  del reproductor web antes de reproducirse, con silencio + 8x +
+  Saltar automático como red de seguridad si alguno se escapa.
+- Pestañas en tarjetas con vista previa de la página, logo, título
+  y dominio (en privado sin título ni imagen), y Registro simple
+  con el detalle técnico oculto tras «Ver detalle».
+- Flotante y segundo plano corregidos tras probarse en el teléfono
+  de Edgar: todo se prepara al sonar el video y, si el teléfono
+  tiene apagada la pantalla flotante para la app, se guía al ajuste.
+- Historial con buscador y borrado uno por uno/todo; Incógnito
+  reforzado y claro; DNS cifrado encendido con respaldo fail-open
+  para que el proveedor no vea los sitios buscados; captura de
+  página completa para guardar/compartir; contraseñas locales
+  opcionales cifradas con huella/PIN y sin nube; modo noche
+  programado; aviso si una página parece falsa antes de meter
+  contraseña; privacidad y créditos de listas documentados.
+- Interfaz pulida nivel tienda**: Inicio, Navegador, Registro,
+  Ajustes, Complementos, historial, Incógnito, bóveda y pestañas
+  limpios y ordenados en negro/dorado, tarjetas, íconos propios sin
+  emojis, letra que se achica sola para no partir ni cortar palabras
+  y secciones desplegables cerradas. Captura completa y Contraseñas
+  también están en Complementos.
+- Seguridad reforzada tras testeo de ataques pedido por Edgar:
+  respuestas DNS validadas contra suplantación, CNAME a rastreadores
+  y rebinding a red local frenados, nombres locales sin filtrar,
+  listas sin poder tumbar sufijos públicos, actualización solo con
+  APK exacto y misma firma, descargas con confirmación, permisos
+  web negados por origen, WebRTC/portapapeles de páginas frenados,
+  bóveda que se bloquea al salir y Registro borrable de 24 horas.
+
+- **Arranque corregido**: la app abre al instante aunque la lista
+  sea grande o un dato guardado venga raro; las listas cargan en
+  segundo plano y el navegador se prepara al abrir su pestaña.
+  Si algo opcional falla, la app abre igual y tu internet no se corta.
+
+- **No se apaga solo y nada encimado**: si tu teléfono cierra el
+  bloqueador en segundo plano, al reabrir la app se enciende otra
+  vez solo (nunca si tú lo apagaste). El navegador ya no cierra la
+  app si una página pesada tumba su motor: esa pestaña se reabre.
+  Inicio más compacto: el contador se ve completo, y ninguna
+  pantalla se ve cortada ni encimada al desplazar.
+
+- **Barra limpia en el navegador**: en la página de inicio, pestaña
+  nueva e incógnito la barra se ve limpia con su texto guía, sin
+  direcciones internas raras. Las estadísticas de la página de
+  inicio se ven completas al desplazar y el buscador ya no corta
+  su texto guía.
+
+- **El navegador no te saca**: abrir sitios desde Sitios top ya no
+  cierra la app; si una página falla, se queda en su pestaña con
+  aviso y Reintentar, y el bloqueador sigue vivo. "Encendiendo…"
+  reintenta solo cada pocos segundos hasta pasar a Bloqueando.
+
 ## Lo que nunca ha hecho
 
 - No es VPN de otro país: no cambia tu IP ni tu ubicación.
 - No quita anuncios dentro de apps oficiales que los sirven desde
   su propio dominio (eso no se puede por DNS sin tumbar la app).
-- No vende nada, no tiene pagos ni anuncios propios, y nada de lo
-  que bloqueas sale de tu teléfono.
+- No vende nada, no tiene pagos ni anuncios propios ni rastreo
+  propio. Lo que guardas queda en tu teléfono; lo que abres o
+  actualizas sale a internet como en cualquier navegador.
 
 Proyecto de Edgar Giovani Escamilla (@_egxgio).

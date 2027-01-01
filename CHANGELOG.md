@@ -1,5 +1,199 @@
 # Cambios
 
+## v4.3 (2027-01-01) — video flotante, segundo plano y bloqueo fuerte
+
+- **Cierre final (beta vc44)**: si el teléfono mata la app durante
+  la pausa de 5 minutos, al vencer la pausa el bloqueador reanuda
+  solo igual (antes esa ruta podía quedarse apagada hasta tocar
+  ENCENDER); y al salir de «esperando red» también prueba el DNS
+  cifrado, para redes que bloquean el DNS normal pero dejan el
+  cifrado. Sin funciones nuevas.
+- **Revisión dura de miércoles (beta vc43)**: los Service Workers
+  de los sitios ya no esquivan el bloqueo (sus peticiones se juzgan
+  igual que las de la página, sin registrar nada en incógnito);
+  dominios con guión bajo, acentos o trucos en el enlace ya se
+  juzgan en vez de pasar sin revisión; el destino escondido en
+  respuestas DNS modernas (SVCB/HTTPS) también se juzga; más
+  endpoints de DNS cifrado de otros navegadores frenados sin tocar
+  sus sitios raíz; IPs locales escritas en formas raras se
+  reconocen como red local; anuncios de video tipo VAST/preroll en
+  el mismo sitio caen por ruta exacta; descargas desde sitios de
+  seguridad/casino ni se confirman y más formatos peligrosos
+  avisan fuerte; una lista truncada en el teléfono se detecta y se
+  re-descarga sin esperar la semana, y el espacio para guardarla
+  se mide de verdad; consultas que se perdían al cambiar de red
+  ahora reintentan al instante; incógnito guarda su marca al
+  instante para no dejar rastro si el teléfono mata la app;
+  contador sin desbordar y fechas futuras que ya no inflan la
+  semana; bienvenida que no reaparece al cerrarla con Atrás y
+  notificaciones que se vuelven a pedir si el diálogo se cortó.
+- **Revisión dura de martes (beta vc42)**: textos de bienvenida
+  honestos (las consultas permitidas van al DNS que elijas);
+  notificaciones se piden una sola vez; si otra VPN tomó el
+  control, ENCENDER pide permiso en vez de apagar en silencio y
+  avisa que Android solo permite una VPN; aviso de DNS privado
+  también apagado y con botón al ajuste correcto; VPN siempre
+  activa ya no pelea con Pausar/APAGAR y avisa en Inicio;
+  listas automáticas solo con WiFi y reintentos con tope (no
+  descargar cada 15 min para siempre); pausa con reloj movido
+  no dura días y tras reiniciar en pausa reanuda sola; widget
+  honesto tras reinicio y medianoche correcta en cambio de
+  horario; Registro y top de dominios caducan de verdad a las
+  24 horas; espera de red con backoff (menos batería); bóveda
+  no pierde lo tecleado si hay error y avisa sin cortar
+  usuario/sitio largos; contraseña copiada se limpia al salir;
+  pestañas guardadas sin tokens; descargas sin filtrar tu
+  sesión en redirecciones; favoritos no se muestran en
+  incógnito y se avisa que las pestañas se recargan al salir;
+  limpieza completa de datos web al reabrir; apps excluidas
+  desinstaladas ya no quedan excluidas fantasma; actualización
+  sin espacio lo dice claro; enlaces de otras apps y texto
+  compartido abren en NavShield Pro; memoria baja suelta
+  caché/miniaturas sin tumbar el túnel; captura/foto en
+  Android 8-9 con permiso solo para esas versiones.
+- **Revisión dura de lunes (beta vc41)**: al instalar encima el
+  bloqueador revive solo y el widget ya no miente; historial y
+  barra nunca guardan ni enseñan tu usuario/clave ni cambian de
+  sitio por un @ en el enlace; rutas de anuncio por segmentos
+  exactos (ya no se evaden con trucos en el enlace ni tumban
+  artículos); bloqueo fuerte desde que la página empieza a cargar,
+  con WebSocket y precargas de redes de anuncios frenados y
+  subdominios tipo adserver del propio sitio bloqueados; tu lista
+  blanca manda también contra CNAME; una pausa corrupta ya no es
+  eterna ni se extiende con doble toque; datos guardados enormes
+  o corruptos no congelan la app; captura sin doble toque ni
+  huérfanos en galería; letra grande del sistema ya no corta las
+  cifras; teclado ya no tapa las barras; pantalla dividida con
+  diálogos a la medida de la ventana; actualización semanal de
+  listas solo con WiFi también en instalaciones que ya la tenían;
+  y el actualizador acepta correcciones con el mismo nombre de
+  versión si el número interno es mayor.
+- **Revisión dura de domingo (beta vc40)**: una página ya no puede
+  mandarte sin cifrar ni a tu red local (router) por redirección;
+  el anti-rebinding cubre IPs escondidas y respuestas DNS rotas;
+  casino bloqueado también por DNS aunque una descarga falle; el
+  DNS cifrado ya no se degrada a claro por un solo error del
+  servidor; incógnito no deja Service Workers nuevos; un anuncio
+  en un marco ya no puede fingir un video ni disparar avisos;
+  Atrás en Inicio ya no oscila; el servicio de video se apaga al
+  navegar fuera o al terminar; la pausa de 5 minutos reanuda con
+  pantalla apagada; la bóveda se bloquea de verdad a los 2
+  minutos; la captura completa ya no congela la app; menos
+  batería (guardado espaciado, listas solo con WiFi) y bienvenida
+  con Empezar siempre visible.
+- **Video ya no se pausa solo**: corregida la causa de que un video
+  web se pausara sin tocar nada (la app pedía el foco de audio en
+  primer plano y se lo robaba al reproductor). Ahora el foco solo se
+  pide al pasar a segundo plano, una pérdida corta de foco no pausa
+  y al volver se reanuda; el anuncio solo se acelera/silencia con
+  marca visible en su propio reproductor, sin tocar el video
+  principal en caso de duda, y los latidos del reproductor ya no se
+  bloquean.
+- **Navegador más firme**: si el motor de una pestaña muere, esa
+  pestaña se reabre en su misma página sin cerrar la app; atrás ya
+  no cae en página en blanco, recargar en inicio recarga inicio, los
+  enlaces a otra app con página de respaldo abren esa página, todo
+  sitio público sube a conexión segura (la red local de tu casa
+  sigue abriendo), el video protegido con DRM reproduce sin diálogo
+  falso, y los errores del sitio avisan sin pisar su página.
+- **Incógnito y barra**: incógnito ya no rompe sitios que necesitan
+  almacenamiento temporal de sesión (se sigue borrando al salir), y
+  la barra entiende direcciones como `//sitio.com`, `sitio.com.`,
+  `localhost:8080` y la IP de tu router sin mandarlas al buscador.
+
+- **Arranque corregido**: la app abre al instante aunque la lista
+  sea grande o un dato guardado venga raro; las listas cargan en
+  segundo plano y el navegador se prepara al abrir su pestaña.
+  Si algo opcional falla, la app abre igual y tu internet no se corta.
+
+- **No se apaga solo y nada encimado**: si tu teléfono cierra el
+  bloqueador en segundo plano, al reabrir la app se enciende otra
+  vez solo (nunca si tú lo apagaste). El navegador ya no cierra la
+  app si una página pesada tumba su motor: esa pestaña se reabre.
+  Inicio más compacto: el contador se ve completo, y ninguna
+  pantalla se ve cortada ni encimada al desplazar.
+
+- **Barra limpia en el navegador**: en la página de inicio, pestaña
+  nueva e incógnito la barra se ve limpia con su texto guía, sin
+  direcciones internas raras. Las estadísticas de la página de
+  inicio se ven completas al desplazar y el buscador ya no corta
+  su texto guía.
+
+- **El navegador no te saca**: abrir sitios desde Sitios top ya no
+  cierra la app; si una página falla, se queda en su pestaña con
+  aviso y Reintentar, y el bloqueador sigue vivo. "Encendiendo…"
+  reintenta solo cada pocos segundos hasta pasar a Bloqueando.
+
+- **Pantalla flotante**: si sales de la app con un video sonando en
+  el navegador, queda en ventana flotante sobre tus otras apps.
+  También a mano desde el menú del navegador: **Pantalla flotante**.
+- **Sigue sonando en segundo plano**: con la pantalla apagada o en
+  otra app, el video sigue sin anuncios, con aviso en la
+  notificación y botón **Detener**. En modo privado el aviso no
+  dice qué video es. Se apaga en Complementos: **Video flotante y
+  en segundo plano**.
+- **Bloqueo fuerte del navegador**: retira anuncios que aparecen
+  después de cargar, frena ventanas emergentes que no pediste,
+  cierra anuncios superpuestos en videos y bloquea rutas de
+  anuncios conocidas aunque vengan del propio sitio (el video en
+  sí nunca se toca). La pausa y APAGAR lo gobiernan igual.
+- **Anuncios de video fuera**: el navegador también limpia los
+  anuncios que vienen dentro de los datos del propio reproductor
+  web, antes de que se reproduzcan, y bloquea sus rutas de
+  anuncios conocidas. Si alguno se escapa, queda la red de
+  seguridad: silencio, velocidad 8x y Saltar automático.
+- **Pestañas en tarjetas**: vista previa de cada página, logo y
+  título arriba, dominio abajo y cerrar en la esquina, como el
+  navegador que ya conoces. La pestaña abierta va marcada en
+  dorado; en modo privado no se muestra título ni imagen.
+- **Registro simple**: resumen bonito a la vista y el detalle
+  técnico sitio por sitio oculto, solo si tocas **Ver detalle**
+  (ahí sigue tocar un sitio para bloquearlo o permitirlo, con
+  Deshacer). Íconos propios negro/dorado, sin símbolos tipo emoji.
+- **Flotante y segundo plano corregidos**: todo se prepara en
+  cuanto el video suena, para que al salir de la app flote y con
+  la pantalla apagada siga sonando. Si tu teléfono tiene apagada
+  la pantalla flotante para NavShield Pro, la app te lleva al
+  ajuste con un botón.
+- **Historial con buscador**: busca por título o sitio y borra una
+  página o todo el historial. Favoritos también se quitan uno por uno.
+- **Incógnito reforzado**: claro en el menú, sin historial, Registro
+  ni rastro en NavShield Pro; limpia cookies/datos al entrar y salir.
+  Descargas y capturas que guardes sí quedan en tu teléfono.
+- **Que tu proveedor no vea los sitios**: DNS cifrado encendido por
+  defecto. Tu proveedor no ve los sitios que visitas en las consultas
+  DNS; el servidor DNS elegido sí las recibe cifradas para responder.
+  Si falla, usa DNS normal solo para no dejarte sin internet.
+- **Captura de página completa**: guarda la página entera en tu
+  galería y compártela desde el aviso. Páginas gigantes se recortan
+  por tamaño seguro.
+- **Contraseñas en tu teléfono**: solo si tú quieres, cifradas sin
+  nube y con tu huella, PIN o patrón. No se autocompletan solas en
+  esta versión; tú copias y pegas. Sin recuperación si borras la app.
+- **Modo noche programado**: oscurece páginas solo en tu horario.
+- **Aviso de página falsa**: antes de meter contraseña, avisa si el
+  sitio parece falso (sin candado, IP, nombre parecido a banco/red).
+  Ayuda a revisar; no garantiza que un sitio sea seguro.
+- **Interfaz pulida nivel tienda**: Inicio, Navegador, Registro,
+  Ajustes, Complementos, historial, Incógnito, bóveda y pestañas
+  limpios y ordenados en negro/dorado, tarjetas, íconos propios sin
+  emojis, letra que se achica sola para no partir ni cortar palabras
+  y secciones desplegables cerradas. Captura completa y Contraseñas
+  también están en Complementos.
+- **Seguridad reforzada tras ataques**: DNS valida respuestas y
+  destinos (CNAME a rastreadores y rebinding a red local fuera),
+  nombres locales no salen al DNS público, listas no pueden tumbar
+  sufijos como `github.io`/`com.mx`, actualización solo acepta el
+  APK exacto de Edgar con la misma firma, descargas piden
+  confirmación (más aviso si puede instalar/ejecutar), permisos web
+  se niegan por origen, WebRTC/portapapeles de páginas frenados y
+  Registro con botón **Borrar Registro** y máximo 24 horas.
+- **Privacidad y créditos claros**: sin rastreo propio; qué guarda y
+  qué sale a internet está en `PRIVACY.md`, y créditos/licencias de
+  listas en `NOTICE.md`.
+- Misma app, mismo paquete y llave: instala encima y conserva
+  contador y ajustes. Proyecto de Edgar Giovani Escamilla (@_egxgio).
+
 ## v4.2.1 (2026-12-26) — logos, íconos propios y textos sin partirse
 
 - **Sitios top con logo**: YouTube, Facebook, Instagram, Wikipedia,

@@ -23,8 +23,8 @@ echo "== aapt2 link =="
   -A assets \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
-  --version-code 30 \
-  --version-name 4.2.1 \
+  --version-code 44 \
+  --version-name 4.3 \
   --java build/gen \
   build/compiled/res.zip
 
@@ -43,23 +43,30 @@ cd build/dex && zip -q ../unsigned.apk classes.dex && cd ../..
 echo "== zipalign =="
 "$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk
 
-echo "== keystore (si no existe) =="
-if [ ! -f debug.keystore ]; then
-  keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
-    -alias egxdebug -keyalg RSA -keysize 2048 -validity 10000 \
-    -dname "CN=NavBLOK, O=Edgar Giovani Escamilla, C=MX" >/dev/null 2>&1
+echo "== keystore fuera del proyecto =="
+# La llave de firma NUNCA vive en el árbol/repo: quien la tenga puede
+# firmar actualizaciones como si fuera Edgar. Ruta y contraseña fuera
+# del proyecto, con permisos 600.
+KEYSTORE="${NAVSHIELD_KEYSTORE:-$HOME/.config/navshield-pro/debug.keystore}"
+KS_PASS_FILE="${NAVSHIELD_KS_PASS_FILE:-$HOME/.config/navshield-pro/keystore.pass}"
+if [ ! -f "$KEYSTORE" ] || [ ! -f "$KS_PASS_FILE" ]; then
+  echo "Falta la llave de firma fuera del proyecto: $KEYSTORE" >&2
+  echo "No se genera una nueva: cambiaría la firma y no instalaría encima." >&2
+  exit 1
 fi
+KS_PASS="$(cat "$KS_PASS_FILE")"
 
 echo "== firmar =="
-mkdir -p "$HOME/workspace/your_files"
-"$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android \
-  --ks-key-alias egxdebug --key-pass pass:android \
-  --out "$HOME/workspace/your_files/NavShieldPro.apk" build/aligned.apk
+OUT_DIR="${NAVSHIELD_OUT_DIR:-$HOME/workspace/your_files}"
+mkdir -p "$OUT_DIR"
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass "pass:$KS_PASS" \
+  --ks-key-alias egxdebug --key-pass "pass:$KS_PASS" \
+  --out "$OUT_DIR/NavShieldPro.apk" build/aligned.apk
 
 echo "== verificar =="
-"$BT/apksigner" verify --verbose "$HOME/workspace/your_files/NavShieldPro.apk"
-"$BT/aapt2" dump badging "$HOME/workspace/your_files/NavShieldPro.apk" | head -8 || true
-rm -f "$HOME/workspace/your_files/NavShieldPro.zip"
-(cd "$HOME/workspace/your_files" && zip -q NavShieldPro.zip NavShieldPro.apk)
-ls -lh "$HOME/workspace/your_files/NavShieldPro.apk" "$HOME/workspace/your_files/NavShieldPro.zip"
+"$BT/apksigner" verify --verbose "$OUT_DIR/NavShieldPro.apk"
+"$BT/aapt2" dump badging "$OUT_DIR/NavShieldPro.apk" | head -8 || true
+rm -f "$OUT_DIR/NavShieldPro.zip"
+(cd "$OUT_DIR" && zip -q NavShieldPro.zip NavShieldPro.apk)
+ls -lh "$OUT_DIR/NavShieldPro.apk" "$OUT_DIR/NavShieldPro.zip"
 echo "OK"

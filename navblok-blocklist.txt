@@ -145,3 +145,26 @@ clevertap.com
 moengage.com
 amplitude.com
 mixpanel.com
+
+# Redes de anuncios de apps de películas y juegos (v4.3, testeo
+# 2026-12-26, pregunta de Edgar por Seekee): dominios de redes
+# conocidas que faltaban en la lista embebida. Solo redes de
+# anuncios/rastreo, nunca el dominio de la app ni del video: si el
+# anuncio viene del mismo dominio que la película, por DNS no se
+# puede separar sin romper la app.
+adsterra.com
+ironsrc.com
+zergnet.com
+adnow.com
+rollerads.com
+admaven.com
+richads.com
+monetag.com
+coinzilla.com
+freestar.com
+playwire.com
+venatus.com
+vidazoo.com
+trafficjunky.net
+popcash.net
+popmyads.com
