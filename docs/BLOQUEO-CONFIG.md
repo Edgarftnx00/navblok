@@ -66,7 +66,10 @@ de script y ningún filtro DNS las puede pasar; no se promete 100%).
 | Peter Lowe | 3,580 | uso no comercial | ❌ licencia incompatible y chica |
 | URLhaus | — | pide clave | ❌ ya hay anti-phishing/minería |
 
-Las listas GPL no se copian al repo ni al APK: la app las descarga
-directo del proyecto de cada una en el teléfono del usuario, como
-hacen los bloqueadores conocidos. La lista embebida y la lista
-NavBLOK propia son del proyecto.
+Corrección 2026-12-26: las listas grandes se descargan directo del
+proyecto de cada una en el teléfono del usuario, PERO la lista
+embebida `assets/blocklist.txt` sí deriva de StevenBlack + OISD
+small y la semilla de seguridad de NoCoin + OpenPhish. No afirmar
+que todo lo embebido es del proyecto: ver `NOTICE.md`, atribución y
+términos de cada fuente antes de redistribuir o publicar en tienda.
+La lista NavBLOK propia sí es curaduría del proyecto.
