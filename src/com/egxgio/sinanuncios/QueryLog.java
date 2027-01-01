@@ -25,16 +25,24 @@ public final class QueryLog {
         public final String time;
         public final String domain;
         public final boolean blocked;
+        public final long atMs;
         Entry(String time, String domain, boolean blocked) {
+            this(time, domain, blocked, System.currentTimeMillis());
+        }
+        Entry(String time, String domain, boolean blocked, long atMs) {
             this.time = time;
             this.domain = domain;
             this.blocked = blocked;
+            this.atMs = atMs;
         }
     }
+    // Retención corta: el Registro es historial DNS de todo el
+    // teléfono; no se guarda más de 24 horas.
+    static final long RETENTION_MS = 24L * 60 * 60 * 1000;
 
     private static final String PREFS = "querylog";
     private static final int MAX = 100;
-    private static final long FLUSH_MS = 2000;
+    private static final long FLUSH_MS = 20000; // throttle real vc40
     private static final Deque<Entry> ENTRIES = new ArrayDeque<>();
     private static String lastKey = "";
     private static boolean loaded = false;
@@ -91,10 +99,21 @@ public final class QueryLog {
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
+    private static String safeEntries(Context ctx) {
+        try {
+            String v = prefs(ctx).getString("entries", "");
+            return v == null ? "" : v;
+        } catch (Throwable ignored) { return ""; }
+    }
 
     private static synchronized void ensureLoaded(Context ctx) {
         if (loaded || ctx == null) return;
-        for (Entry e : decode(prefs(ctx).getString("entries", ""))) {
+        long now = System.currentTimeMillis();
+        long cutoff = now - RETENTION_MS;
+        for (Entry e : decode(safeEntries(ctx))) {
+            // atMs 0 (formato viejo) o futuro: caducado, no eterno.
+            if (e.atMs <= 0 || e.atMs < cutoff
+                    || e.atMs > now + 5L * 60 * 1000) continue;
             ENTRIES.addLast(e);
             if (ENTRIES.size() >= MAX) break;
         }
@@ -111,7 +130,8 @@ public final class QueryLog {
         for (Entry e : entries) {
             if (sb.length() > 0) sb.append('\n');
             sb.append(e.time).append('|').append(e.blocked ? '1' : '0')
-                    .append('|').append(e.domain);
+                    .append('|').append(e.domain)
+                    .append('|').append(e.atMs);
         }
         return sb.toString();
     }
@@ -120,11 +140,17 @@ public final class QueryLog {
     static List<Entry> decode(String stored) {
         List<Entry> out = new ArrayList<>();
         if (stored == null || stored.isEmpty()) return out;
+        if (stored.length() > 60000) stored = stored.substring(0, 60000);
         for (String line : stored.split("\n")) {
-            String[] parts = line.split("\\|", 3);
-            if (parts.length != 3 || parts[2].trim().isEmpty()) continue;
+            String[] parts = line.split("\\|", 4);
+            if (parts.length < 3 || parts[2].trim().isEmpty()) continue;
+            long at = 0;
+            if (parts.length >= 4) {
+                try { at = Long.parseLong(parts[3].trim()); }
+                catch (Exception ignored) {}
+            }
             out.add(new Entry(parts[0].trim(), parts[2].trim(),
-                    "1".equals(parts[1].trim())));
+                    "1".equals(parts[1].trim()), at));
             if (out.size() >= MAX) break;
         }
         return out;
@@ -143,6 +169,8 @@ public final class QueryLog {
         lastKey = key;
         String time = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
         ENTRIES.addFirst(new Entry(time, domain, blocked));
+        long cutoff = System.currentTimeMillis() - RETENTION_MS;
+        ENTRIES.removeIf(e -> e.atMs <= 0 || e.atMs < cutoff);
         while (ENTRIES.size() > MAX) ENTRIES.removeLast();
         dirty = true;
         scheduleFlush(ctx);
@@ -152,14 +180,23 @@ public final class QueryLog {
         if (ctx == null || !loaded || !dirty) return;
         // commit (no apply): si el fabricante mata el proceso justo
         // después, el registro ya quedó en disco.
-        prefs(ctx).edit().putString("entries",
+        boolean saved = prefs(ctx).edit().putString("entries",
                 encode(new ArrayList<>(ENTRIES))).commit();
+        if (!saved) return; // disco lleno: seguir sucio y reintentar
         dirty = false;
         lastFlush = System.currentTimeMillis();
     }
 
     public static synchronized List<Entry> snapshot(Context ctx, String filter) {
         ensureLoaded(ctx);
+        // Podar también al leer: el proceso del VPN vive días y la
+        // promesa de 24 h no puede depender de reiniciar la app.
+        long now = System.currentTimeMillis();
+        long cutoff = now - RETENTION_MS;
+        int before = ENTRIES.size();
+        ENTRIES.removeIf(e -> e.atMs <= 0 || e.atMs < cutoff
+                || e.atMs > now + 5L * 60 * 1000);
+        if (ENTRIES.size() != before) { dirty = true; scheduleFlush(ctx); }
         List<Entry> out = new ArrayList<>();
         String f = filter == null ? "" : filter.trim().toLowerCase(Locale.ROOT);
         for (Entry e : ENTRIES) {

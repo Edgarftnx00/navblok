@@ -24,6 +24,15 @@ import java.util.Locale;
 public final class NumberFit {
     private NumberFit() {}
 
+    /** Con letra grande del sistema, el sp elegido se divide entre
+     *  fontScale para que el tamaño efectivo en dp sea el calculado
+     *  y la cifra no se corte (antes se recortaba desde ~1.5). */
+    public static float scaledForFontScale(int sp, float fontScale) {
+        float fs = fontScale > 0 ? fontScale : 1f;
+        if (fs <= 1f) return sp;
+        return Math.max(8f, sp / fs);
+    }
+
     /** Cifra completa con comas: 1000000 -> "1,000,000". */
     public static String format(long value) {
         return String.format(Locale.US, "%,d", value);
@@ -45,8 +54,8 @@ public final class NumberFit {
 
     /** Cifra grande de Inicio (ancho completo de la tarjeta). */
     public static int heroTextSizeSp(int textLength) {
-        if (textLength <= 5) return 56;
-        if (textLength <= 7) return 48;   // 100,000
+        if (textLength <= 5) return 48; // 7,254 completo sin empujar la tarjeta
+        if (textLength <= 7) return 44;   // 100,000
         if (textLength <= 9) return 40;   // 1,000,000
         if (textLength <= 11) return 34;  // 100,000,000
         if (textLength <= 13) return 30;
@@ -55,12 +64,12 @@ public final class NumberFit {
         return 20;
     }
 
-    /** Escudo del navegador: "🛡 1,234" en una píldora de 76 dp. */
+    /** Escudo del navegador: "escudo 1,234" en una píldora de 76 dp. */
     public static int shieldTextSizeSp(int textLength) {
-        if (textLength <= 6) return 13;   // 🛡 999
-        if (textLength <= 8) return 12;   // 🛡 15,764
-        if (textLength <= 10) return 11;  // 🛡 100,000
-        if (textLength <= 12) return 10;  // 🛡 1,000,000
+        if (textLength <= 6) return 13;   // escudo 999
+        if (textLength <= 8) return 12;   // escudo 15,764
+        if (textLength <= 10) return 11;  // escudo 100,000
+        if (textLength <= 12) return 10;  // escudo 1,000,000
         if (textLength <= 14) return 9;
         return 8;
     }

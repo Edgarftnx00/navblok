@@ -57,21 +57,52 @@ public final class BlockList {
         return INSTANCE;
     }
 
+    private volatile boolean loadingAsync = false;
+
+    /** Carga en segundo plano: abrir la app nunca espera a las listas.
+     *  Mientras carga, isBlocked responde con lo que haya (vacío al
+     *  principio = pasa todo, fail-open: internet nunca se corta).
+     *  Si algo truena, la app abre igual. */
+    public void loadAsync(Context ctx, Runnable done) {
+        if (loaded && !domains.isEmpty()) {
+            if (done != null) done.run();
+            return;
+        }
+        synchronized (this) {
+            if (loadingAsync) return;
+            loadingAsync = true;
+        }
+        final Context app = ctx.getApplicationContext();
+        new Thread(() -> {
+            try { load(app); } catch (Throwable ignored) {}
+            loadingAsync = false;
+            if (done != null) {
+                try { done.run(); } catch (Throwable ignored) {}
+            }
+        }, "egx-blocklist-load").start();
+    }
+
     public synchronized void load(Context ctx) {
         // Caché en memoria: la pantalla de Ajustes llama load() cada
         // segundo al refrescar; ya cargado, esto no relee disco ni
         // casino/seguridad. Los cambios de ajustes llegan por
         // reloadWhitelist() desde Prefs y las listas nuevas por
         // reload() desde ListUpdater, que invalidan la caché.
-        if (loaded && !domains.isEmpty()) {
+        try {
+            if (loaded && !domains.isEmpty()) {
+                loadSecurity(ctx);
+                loadCasino(ctx);
+                return;
+            }
+            reloadWhitelist(ctx);
             loadSecurity(ctx);
             loadCasino(ctx);
-            return;
+            domains = loadMerged(ctx);
+        } catch (Throwable ignored) {
+            // Fail-open: sin lista se deja pasar todo, jamás sin
+            // internet ni app que no abre por una lista corrupta.
+            if (domains == null) domains = Collections.emptySet();
         }
-        reloadWhitelist(ctx);
-        loadSecurity(ctx);
-        loadCasino(ctx);
-        domains = loadMerged(ctx);
         loaded = true;
     }
 
@@ -81,7 +112,14 @@ public final class BlockList {
     public synchronized void loadSecurity(Context ctx) {
         if (securityLoaded) return;
         Set<String> set = readFile(ctx, SECURITY_FILE);
-        if (set.size() < 100) set = readAsset(ctx, "security-blocklist.txt");
+        // Piso al cargar: un archivo truncado no reemplaza la semilla.
+        if (set.size() < 5000) set = readAsset(ctx, "security-blocklist.txt");
+        // Truncada pero mayor que la semilla: se usa (mejor que
+        // nada, fail-open) y se pide re-descarga ya.
+        if (NetPolicy.loadedListSuspicious(set.size(),
+                Prefs.securityListMax(ctx))) {
+            Prefs.markListUpdateDue(ctx, Prefs.fullBlockOn(ctx));
+        }
         securityDomains = set;
         securityLoaded = true;
     }
@@ -93,7 +131,12 @@ public final class BlockList {
     public synchronized void loadCasino(Context ctx) {
         if (casinoLoaded) return;
         Set<String> set = new HashSet<>(readAsset(ctx, "casino-blocklist.txt"));
-        set.addAll(readFile(ctx, CASINO_FILE));
+        Set<String> downloaded = readFile(ctx, CASINO_FILE);
+        set.addAll(downloaded);
+        if (NetPolicy.loadedListSuspicious(downloaded.size(),
+                Prefs.casinoListMax(ctx))) {
+            Prefs.markListUpdateDue(ctx, Prefs.fullBlockOn(ctx));
+        }
         casinoDomains = set;
         casinoLoaded = true;
     }
@@ -109,12 +152,14 @@ public final class BlockList {
     /** Recarga tras actualizar listas en línea: invalida las cachés
      *  de casino/seguridad para que lean los archivos nuevos. */
     public synchronized void reload(Context ctx) {
-        reloadWhitelist(ctx);
-        domains = loadMerged(ctx);
-        securityLoaded = false;
-        casinoLoaded = false;
-        loadSecurity(ctx);
-        loadCasino(ctx);
+        try {
+            reloadWhitelist(ctx);
+            domains = loadMerged(ctx);
+            securityLoaded = false;
+            casinoLoaded = false;
+            loadSecurity(ctx);
+            loadCasino(ctx);
+        } catch (Throwable ignored) {}
         loaded = true;
     }
 
@@ -141,6 +186,13 @@ public final class BlockList {
         // embebida buena, aunque la descargada venga chica/corrupta.
         boolean full = Prefs.fullBlockOn(ctx);
         Set<String> updated = readFile(ctx, full ? UPDATED_FILE : LIGHT_UPDATED_FILE);
+        if (NetPolicy.loadedListSuspicious(updated.size(),
+                Prefs.listMaxDomainCount(ctx, full))) {
+            // Archivo truncado tras una actualización buena: la
+            // unión con la embebida protege mientras tanto, pero
+            // toca re-descargar ya, no en una semana.
+            Prefs.markListUpdateDue(ctx, full);
+        }
         if (NetPolicy.updatedListUsable(updated.size(), merged.size())) {
             merged.addAll(updated);
             source = full ? "embebida + actualizada"
@@ -157,11 +209,13 @@ public final class BlockList {
     public String source() { return source; }
 
     public static void reloadWhitelist(Context ctx) {
-        INSTANCE.userWhitelist = Prefs.whitelist(ctx);
-        INSTANCE.userBlocked = Prefs.userBlocked(ctx);
-        INSTANCE.securityEnabled = Prefs.securityOn(ctx);
-        INSTANCE.antiBypassEnabled = Prefs.antiBypassOn(ctx);
-        INSTANCE.learned = Prefs.learned(ctx);
+        try {
+            INSTANCE.userWhitelist = Prefs.whitelist(ctx);
+            INSTANCE.userBlocked = Prefs.userBlocked(ctx);
+            INSTANCE.securityEnabled = Prefs.securityOn(ctx);
+            INSTANCE.antiBypassEnabled = Prefs.antiBypassOn(ctx);
+            INSTANCE.learned = Prefs.learned(ctx);
+        } catch (Throwable ignored) {}
     }
 
     private Set<String> readFile(Context ctx, String name) {
@@ -184,15 +238,68 @@ public final class BlockList {
 
     private static Set<String> readLines(InputStream in) throws Exception {
         Set<String> set = new HashSet<>();
-        try (BufferedReader br = new BufferedReader(
-                new InputStreamReader(in, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                line = line.trim();
-                if (!line.isEmpty() && !line.startsWith("#")) set.add(line);
+        // Lector acotado por línea: un archivo corrupto sin saltos
+        // de línea no se carga entero en memoria (OOM al abrir).
+        // Línea mayor de 512 bytes se descarta hasta el salto.
+        try (java.io.BufferedInputStream bin =
+                     new java.io.BufferedInputStream(in)) {
+            byte[] buf = new byte[512];
+            int len = 0;
+            boolean overlong = false;
+            int lines = 0;
+            int b;
+            while ((b = bin.read()) != -1) {
+                if (b == '\n') {
+                    if (++lines > 2000000) break;
+                    if (!overlong && len > 0) {
+                        String line = new String(buf, 0, len,
+                                StandardCharsets.UTF_8)
+                                .trim().toLowerCase(Locale.ROOT);
+                        if (!line.isEmpty() && !line.startsWith("#")) {
+                            // Normalizar al cargar: mayúsculas, *. o
+                            // punto final ya no quedan entradas
+                            // muertas, y un sufijo público en disco
+                            // no tumba medio internet.
+                            String d = Prefs.normalize(line);
+                            if (d != null && !NetPolicy
+                                    .isPublicSuffixOrSharedHosting(d)) {
+                                set.add(d);
+                            }
+                        }
+                    }
+                    len = 0;
+                    overlong = false;
+                    if (set.size() > 1600000) break;
+                } else if (b != '\r') {
+                    if (len < buf.length) buf[len++] = (byte) b;
+                    else overlong = true;
+                }
+            }
+            // Última línea sin salto final también cuenta.
+            if (!overlong && len > 0 && set.size() <= 1600000) {
+                String line = new String(buf, 0, len,
+                        StandardCharsets.UTF_8)
+                        .trim().toLowerCase(Locale.ROOT);
+                if (!line.isEmpty() && !line.startsWith("#")) {
+                    String d = Prefs.normalize(line);
+                    if (d != null && !NetPolicy
+                            .isPublicSuffixOrSharedHosting(d)) {
+                        set.add(d);
+                    }
+                }
             }
         }
         return set;
+    }
+
+    /** Foto de dominios activos para medir solape al actualizar. */
+    public Set<String> domainsSnapshot() {
+        return new HashSet<>(domains);
+    }
+
+    /** ¿El destino CNAME cae por lista? Para cloaking DNS. */
+    public boolean isBlockedTarget(String domain) {
+        return isBlocked(domain);
     }
 
     public int size() {
@@ -234,10 +341,31 @@ public final class BlockList {
         // Lo que el usuario bloqueó tocando el Registro (por sufijo)
         // cae igual que la lista.
         if (matchesSuffix(d, userBlocked)) return true;
+        // Casino también por DNS aunque el merge de listas no haya
+        // ocurrido (descarga gambling fallida / cambio de modo).
+        if (matchesSuffix(d, casinoDomains)) return true;
         if (matchesSuffix(d, set)) return true;
         if (matchesSuffix(d, learned)) return true;
         return V3Policy.shouldBlockSecurity(securityEnabled, d,
                 matchesSuffix(d, securityDomains));
+    }
+
+    /** Entrada EXACTA en alguna lista (para subdominios first-party
+     *  de rastreo: metrics.sitio.com en lista cae aunque sea del
+     *  mismo registrable; el padre heredado no). */
+    public boolean isExactListed(String domain) {
+        if (domain == null) return false;
+        String d = domain.toLowerCase(Locale.ROOT);
+        if (d.endsWith(".")) d = d.substring(0, d.length() - 1);
+        if (userWhitelist.contains(d) || matchesSuffix(d, userWhitelist)) {
+            return false;
+        }
+        if (V3Policy.isProtectedDomain(d)
+                && !V3Policy.isDrafteaAdDomain(d)) return false;
+        return domains.contains(d) || casinoDomains.contains(d)
+                || securityDomains.contains(d) || learned.contains(d)
+                || userBlocked.contains(d)
+                || V3Policy.isDrafteaAdDomain(d);
     }
 
     /** ¿Es un casino/apuestas conocido? Para bloquear también la
@@ -254,6 +382,21 @@ public final class BlockList {
         if (matchesSuffix(d, userWhitelist)) return false;
         if (V3Policy.isProtectedDomain(d)) return false;
         return matchesSuffix(d, casinoDomains);
+    }
+
+    /** ¿Cae por la lista de seguridad (phishing/minería)? Para
+     *  peticiones de Service Worker fuera del WebView. Respeta el
+     *  interruptor, la lista blanca y las raíces protegidas. */
+    public boolean isSecurityBlocked(String domain) {
+        if (domain == null || !securityEnabled) return false;
+        String d = domain.toLowerCase(Locale.ROOT);
+        if (d.endsWith(".")) d = d.substring(0, d.length() - 1);
+        if (userWhitelist.contains(d) || matchesSuffix(d, userWhitelist)) {
+            return false;
+        }
+        if (V3Policy.isProtectedDomain(d)
+                && !V3Policy.isDrafteaAdDomain(d)) return false;
+        return matchesSuffix(d, securityDomains);
     }
 
     /** ¿El usuario bloqueó este dominio desde el Registro? Efectivo:

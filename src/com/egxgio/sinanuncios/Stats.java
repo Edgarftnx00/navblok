@@ -19,7 +19,7 @@ import java.util.Map;
 public final class Stats {
     private static final String PREFS = "stats";
     private static final int MAX_LAST = 30;
-    private static final long FLUSH_MS = 2000;
+    private static final long FLUSH_MS = 20000; // throttle real vc40: antes commit cada ~2 s con tráfico
 
     private static boolean loaded = false;
     private static String day = "";
@@ -83,6 +83,10 @@ public final class Stats {
     private static final Map<String, Integer> BY_DAY = new HashMap<>();
     /** Conteo por dominio bloqueado, para el top. */
     private static final Map<String, Integer> BY_DOMAIN = new HashMap<>();
+    /** Última vez visto por dominio: el top caduca a las 24 h,
+     *  igual que el Registro (antes era permanente). */
+    private static final Map<String, Long> BY_DOMAIN_AT = new HashMap<>();
+    static final long DOMAIN_RETENTION_MS = 24L * 60 * 60 * 1000;
 
     private Stats() {}
 
@@ -96,24 +100,80 @@ public final class Stats {
 
     private static synchronized void ensureLoaded(Context ctx) {
         if (loaded) return;
-        SharedPreferences p = prefs(ctx);
-        day = p.getString("day", "");
-        today = p.getInt("today", 0);
-        total = p.getInt("total", 0);
-        last = p.getString("last", "");
-        parseMap(p.getString("by_day", ""), BY_DAY);
-        parseMap(p.getString("by_domain", ""), BY_DOMAIN);
+        // Datos viejos con otro tipo no deben tumbar el arranque.
+        try {
+            SharedPreferences p = prefs(ctx);
+            day = safeString(p, "day");
+            today = Math.max(0, safeInt(p, "today"));
+            total = Math.max(0, safeInt(p, "total"));
+            last = safeString(p, "last");
+            parseMap(safeString(p, "by_day"), BY_DAY);
+            parseMap(safeString(p, "by_domain"), BY_DOMAIN);
+            parseLongMap(safeString(p, "by_domain_at"), BY_DOMAIN_AT);
+            pruneOldDomains(System.currentTimeMillis());
+        } catch (Throwable ignored) {}
         loaded = true;
+    }
+
+    private static String safeString(SharedPreferences p, String k) {
+        try { String v = p.getString(k, ""); return v == null ? "" : v; }
+        catch (Throwable ignored) { return ""; }
+    }
+    private static int safeInt(SharedPreferences p, String k) {
+        try { return p.getInt(k, 0); }
+        catch (Throwable ignored) { return 0; }
     }
 
     private static void parseMap(String s, Map<String, Integer> out) {
         if (s == null || s.isEmpty()) return;
+        if (s.length() > 200000) s = s.substring(0, 200000);
         for (String part : s.split(";")) {
+            if (out.size() >= 500) break;
             int eq = part.lastIndexOf('=');
             if (eq <= 0) continue;
             try {
-                out.put(part.substring(0, eq), Integer.parseInt(part.substring(eq + 1)));
+                out.put(part.substring(0, eq),
+                        Math.max(0, Integer.parseInt(part.substring(eq + 1))));
             } catch (NumberFormatException ignored) {}
+        }
+    }
+
+    private static void parseLongMap(String s, Map<String, Long> out) {
+        if (s == null || s.isEmpty()) return;
+        if (s.length() > 200000) s = s.substring(0, 200000);
+        for (String part : s.split(";")) {
+            if (out.size() >= 500) break;
+            int eq = part.lastIndexOf('=');
+            if (eq <= 0) continue;
+            try {
+                out.put(part.substring(0, eq),
+                        Long.parseLong(part.substring(eq + 1)));
+            } catch (NumberFormatException ignored) {}
+        }
+    }
+
+    private static String serializeLongMap(Map<String, Long> map) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Long> e : map.entrySet()) {
+            if (sb.length() > 0) sb.append(';');
+            sb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        return sb.toString();
+    }
+
+    /** Fuera dominios sin verse en 24 h (o sin fecha tras migrar
+     *  solo si ya pasó un día desde que se les puso fecha). */
+    private static void pruneOldDomains(long now) {
+        long cutoff = now - DOMAIN_RETENTION_MS;
+        BY_DOMAIN.keySet().removeIf(d -> {
+            Long at = BY_DOMAIN_AT.get(d);
+            return at != null && (at < cutoff || at > now + 5L * 60 * 1000);
+        });
+        BY_DOMAIN_AT.keySet().retainAll(BY_DOMAIN.keySet());
+        // Migración: dominios viejos sin fecha reciben fecha de hoy
+        // y caducan en 24 h si no vuelven a bloquearse.
+        for (String d : BY_DOMAIN.keySet()) {
+            if (!BY_DOMAIN_AT.containsKey(d)) BY_DOMAIN_AT.put(d, now);
         }
     }
 
@@ -137,13 +197,14 @@ public final class Stats {
         ensureLoaded(ctx);
         String t = dayStr(new Date());
         if (!t.equals(day)) { day = t; today = 0; }
-        today++;
-        total++;
+        today = saturatingInc(today);
+        total = saturatingInc(total);
         Integer dc = BY_DAY.get(t);
-        BY_DAY.put(t, dc == null ? 1 : dc + 1);
+        BY_DAY.put(t, dc == null ? 1 : saturatingInc(dc));
         pruneDays();
         Integer c = BY_DOMAIN.get(domain);
-        BY_DOMAIN.put(domain, c == null ? 1 : c + 1);
+        BY_DOMAIN.put(domain, c == null ? 1 : saturatingInc(c));
+        BY_DOMAIN_AT.put(domain, System.currentTimeMillis());
         if (BY_DOMAIN.size() > 400) pruneDomains();
         if (!domain.equals(lastDomain)) {
             lastDomain = domain;
@@ -163,34 +224,50 @@ public final class Stats {
         scheduleFlush(ctx);
     }
 
+    /** +1 sin desbordar: un valor corrupto en MAX no pasa a
+     *  negativo ni se reinicia el contador al recargar. */
+    static int saturatingInc(int v) {
+        return v >= Integer.MAX_VALUE ? Integer.MAX_VALUE : v + 1;
+    }
+
     private static void pruneDays() {
         Calendar cal = Calendar.getInstance();
         cal.add(Calendar.DAY_OF_YEAR, -7);
         String cutoff = dayStr(cal.getTime());
-        BY_DAY.keySet().removeIf(d -> d.compareTo(cutoff) <= 0);
+        // Fechas futuras (reloj adelantado y corregido, viaje con
+        // cambio de día hacia atrás) tampoco quedan para siempre
+        // inflando la semana: se tolera mañana, no más.
+        Calendar future = Calendar.getInstance();
+        future.add(Calendar.DAY_OF_YEAR, 1);
+        String maxDay = dayStr(future.getTime());
+        BY_DAY.keySet().removeIf(d -> d.compareTo(cutoff) <= 0
+                || d.compareTo(maxDay) > 0);
     }
 
     private static void pruneDomains() {
         List<Map.Entry<String, Integer>> list = new ArrayList<>(BY_DOMAIN.entrySet());
-        list.sort((a, b) -> b.getValue() - a.getValue());
+        list.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
         BY_DOMAIN.clear();
         for (int i = 0; i < Math.min(100, list.size()); i++) {
             BY_DOMAIN.put(list.get(i).getKey(), list.get(i).getValue());
         }
+        BY_DOMAIN_AT.keySet().retainAll(BY_DOMAIN.keySet());
     }
 
     public static synchronized void flush(Context ctx) {
         if (!loaded || !dirty) return;
-        prefs(ctx).edit()
+        boolean saved = prefs(ctx).edit()
                 .putString("day", day)
                 .putInt("today", today)
                 .putInt("total", total)
                 .putString("last", last)
                 .putString("by_day", serializeMap(BY_DAY))
                 .putString("by_domain", serializeMap(BY_DOMAIN))
+                .putString("by_domain_at", serializeLongMap(BY_DOMAIN_AT))
                 // commit (no apply), v3.7: si HONOR mata el proceso, el
                 // contador ya quedó en disco y no retrocede al abrir.
                 .commit();
+        if (!saved) return; // disco lleno: no dar por guardado
         dirty = false;
         lastFlush = System.currentTimeMillis();
     }
@@ -208,9 +285,21 @@ public final class Stats {
         lastDomain = "";
         BY_DAY.clear();
         BY_DOMAIN.clear();
+        BY_DOMAIN_AT.clear();
         dirty = true;
         flush(ctx);
         EgxWidget.refresh(ctx);
+    }
+
+    /** Borra dominios del Registro/top sin tocar contadores. */
+    public static synchronized void clearDomainHistory(Context ctx) {
+        ensureLoaded(ctx);
+        BY_DOMAIN.clear();
+        BY_DOMAIN_AT.clear();
+        last = "";
+        lastDomain = "";
+        dirty = true;
+        flush(ctx);
     }
 
     public static synchronized int todayCount(Context ctx) {
@@ -221,9 +310,9 @@ public final class Stats {
     public static synchronized int weekCount(Context ctx) {
         ensureLoaded(ctx);
         pruneDays();
-        int sum = 0;
-        for (int v : BY_DAY.values()) sum += v;
-        return sum;
+        long sum = 0;
+        for (int v : BY_DAY.values()) sum += Math.max(0, v);
+        return (int) Math.min(Integer.MAX_VALUE, sum);
     }
 
     public static synchronized int totalCount(Context ctx) {
@@ -249,8 +338,9 @@ public final class Stats {
     /** Top en pares [dominio, conteo] para filas alineadas (v3.7). */
     public static synchronized List<String[]> topBlockedPairs(Context ctx, int max) {
         ensureLoaded(ctx);
+        pruneOldDomains(System.currentTimeMillis());
         List<Map.Entry<String, Integer>> list = new ArrayList<>(BY_DOMAIN.entrySet());
-        list.sort((a, b) -> b.getValue() - a.getValue());
+        list.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
         List<String[]> out = new ArrayList<>();
         for (int i = 0; i < Math.min(max, list.size()); i++) {
             out.add(new String[]{list.get(i).getKey(),

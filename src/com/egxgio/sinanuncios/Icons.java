@@ -158,6 +158,11 @@ final class Icons {
                 play.close();
                 c.drawPath(play, f);
                 break;
+            case "pip":
+                c.drawRoundRect(new RectF(3.4f, 5, 20.6f, 19), 2.2f, 2.2f, s);
+                c.drawRoundRect(new RectF(11.6f, 12.2f, 19.2f, 17.8f),
+                        1.4f, 1.4f, f);
+                break;
             case "download":
                 c.drawLine(12, 4, 12, 14.6f, s);
                 c.drawPath(path(7.2f, 10.4f, 12, 15.2f, 16.8f, 10.4f), s);
@@ -230,6 +235,12 @@ final class Icons {
                 break;
             case "forward":
                 c.drawPath(path(9.4f, 5.4f, 16, 12, 9.4f, 18.6f), s);
+                break;
+            case "chevronDown":
+                c.drawPath(path(5.4f, 9.4f, 12, 16, 18.6f, 9.4f), s);
+                break;
+            case "chevronUp":
+                c.drawPath(path(5.4f, 14.6f, 12, 8, 18.6f, 14.6f), s);
                 break;
             case "more":
                 c.drawCircle(12, 5.6f, 1.5f, f);
@@ -369,6 +380,36 @@ final class Icons {
                 q.cubicTo(14.8f, 11, 12.2f, 11.4f, 12.2f, 13.6f);
                 c.drawPath(q, s);
                 c.drawCircle(12.2f, 16.8f, 1.15f, f);
+                break;
+            case "camera":
+                c.drawRoundRect(new RectF(3.6f, 7.2f, 20.4f, 19.4f),
+                        2.4f, 2.4f, s);
+                c.drawPath(path(8.4f, 7.2f, 10, 4.8f, 14, 4.8f, 15.6f, 7.2f), s);
+                c.drawCircle(12, 13.4f, 3.6f, s);
+                break;
+            case "key":
+                c.drawCircle(8.2f, 15.8f, 4.4f, s);
+                c.drawLine(11.4f, 12.6f, 19.6f, 4.4f, s);
+                c.drawLine(16.4f, 7.6f, 19.2f, 10.4f, s);
+                c.drawLine(13.8f, 10.2f, 16.2f, 12.6f, s);
+                break;
+            case "share":
+                c.drawCircle(6.2f, 12, 2.6f, s);
+                c.drawCircle(17.8f, 5.8f, 2.6f, s);
+                c.drawCircle(17.8f, 18.2f, 2.6f, s);
+                c.drawLine(8.6f, 10.8f, 15.4f, 7, s);
+                c.drawLine(8.6f, 13.2f, 15.4f, 17, s);
+                break;
+            case "eye":
+                Path eye2 = new Path();
+                eye2.moveTo(3.4f, 12);
+                eye2.cubicTo(6.4f, 6.8f, 9.4f, 5.2f, 12, 5.2f);
+                eye2.cubicTo(14.6f, 5.2f, 17.6f, 6.8f, 20.6f, 12);
+                eye2.cubicTo(17.6f, 17.2f, 14.6f, 18.8f, 12, 18.8f);
+                eye2.cubicTo(9.4f, 18.8f, 6.4f, 17.2f, 3.4f, 12);
+                eye2.close();
+                c.drawPath(eye2, s);
+                c.drawCircle(12, 12, 3.1f, s);
                 break;
             default:
                 shield(c, s, f, true);

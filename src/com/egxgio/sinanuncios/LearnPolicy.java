@@ -59,18 +59,18 @@ final class LearnPolicy {
         if (d.endsWith(".")) d = d.substring(0, d.length() - 1);
         String[] labels = d.split("\\.");
         if (labels.length < 3) return 0; // nunca raíces (ejemplo.com)
-        if (labels.length == 3) {
-            String suffix = labels[1] + "." + labels[2];
-            for (String s : TWO_LABEL_SUFFIX) {
-                if (suffix.equals(s)) return 0; // raíz sitio.com.mx
-            }
-        }
+        // Raíz registrable real: sitio.com.mx y sitio.github.io son
+        // raíces, no subdominios de rastreo. Solo se juzga lo que
+        // cuelga DEBAJO de esa raíz.
+        int suffixLabels = NetPolicy.publicSuffixLabels(d);
+        int rootLabels = suffixLabels > 0 ? suffixLabels + 1 : 2;
+        if (labels.length <= rootLabels) return 0;
         // Núcleo protegido jamás; su rastreo sí puede ser candidato.
         if (V3Policy.isProtectedDomain(d)) return 0;
         for (String k : KNOWN) if (d.contains(k)) return 0;
         // Solo se juzgan las etiquetas de subdominio (antes de la
         // raíz aproximada de dos etiquetas).
-        int subCount = labels.length - 2;
+        int subCount = labels.length - rootLabels;
         for (int i = 0; i < subCount; i++) {
             for (String s : STRONG) if (labels[i].contains(s)) return 2;
         }
@@ -125,6 +125,9 @@ final class LearnPolicy {
         if (e.startsWith("*.")) e = e.substring(2);
         if (e.endsWith(".")) e = e.substring(0, e.length() - 1);
         if (e.isEmpty()) return true;
+        // Sufijo público/hosting compartido: bloquearlo tumbaría
+        // miles de sitios ajenos (co.uk, github.io, com.mx...).
+        if (NetPolicy.isPublicSuffixOrSharedHosting(e)) return true;
         for (String root : V3Policy.protectedRoots()) {
             if (root.equals(e) || root.endsWith("." + e)) return true;
         }

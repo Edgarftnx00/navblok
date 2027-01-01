@@ -2,6 +2,9 @@ package com.egxgio.sinanuncios;
 
 import android.content.Context;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.os.Build;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -27,10 +30,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * o corrupta jamás se abre en el instalador.
  */
 public final class AppUpdater {
-    static final String CURRENT_VERSION = "4.2.1";
+    static final String CURRENT_VERSION = "4.3";
     private static final String API_URL =
             "https://api.github.com/repos/Edgarftnx00/navblok/releases/latest";
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
+    private static final AtomicBoolean DOWNLOADING =
+            new AtomicBoolean(false);
 
     /** Mensaje único cuando la descarga no pasa la verificación. */
     public static final String RETRY_MESSAGE =
@@ -72,7 +77,7 @@ public final class AppUpdater {
             try {
                 String json = fetch(API_URL);
                 tag = V3Policy.releaseTag(json);
-                apk = V3Policy.releaseApkUrl(json);
+                apk = V3Policy.releaseApkUrl(json, tag);
                 checked = tag != null;
                 if (checked) {
                     Prefs.setUpdateInfo(app, System.currentTimeMillis(),
@@ -98,26 +103,31 @@ public final class AppUpdater {
     public static String verifyDownloadedApk(Context ctx, File apk,
                                              long expectedBytes) {
         String archiveVersion = null;
+        int archiveCode = 0;
+        int installedCode = 0;
         boolean parsed = false;
         boolean samePackage = false;
+        boolean sameSigner = false;
         try {
             if (apk != null && apk.isFile()) {
+                int flags = Build.VERSION.SDK_INT >= 28
+                        ? PackageManager.GET_SIGNING_CERTIFICATES
+                        : PackageManager.GET_SIGNATURES;
                 PackageInfo info = ctx.getPackageManager()
-                        .getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+                        .getPackageArchiveInfo(apk.getAbsolutePath(), flags);
                 if (info != null) {
                     parsed = true;
                     archiveVersion = info.versionName;
+                    archiveCode = info.versionCode;
                     samePackage = ctx.getPackageName()
                             .equals(info.packageName);
                     // Tampoco una versión igual/menor por versionCode,
                     // aunque el versionName dijera otra cosa.
                     if (samePackage) {
-                        int installedCode = ctx.getPackageManager()
-                                .getPackageInfo(ctx.getPackageName(), 0)
-                                .versionCode;
-                        if (info.versionCode <= installedCode) {
-                            archiveVersion = currentVersion(ctx);
-                        }
+                        PackageInfo installed = ctx.getPackageManager()
+                                .getPackageInfo(ctx.getPackageName(), flags);
+                        sameSigner = sameSigner(installed, info);
+                        installedCode = installed.versionCode;
                     }
                 }
             }
@@ -126,7 +136,8 @@ public final class AppUpdater {
         }
         long actual = apk == null ? 0 : apk.length();
         int verdict = V3Policy.apkDownloadVerdict(expectedBytes, actual,
-                archiveVersion, currentVersion(ctx), samePackage, parsed);
+                archiveVersion, currentVersion(ctx), samePackage, parsed,
+                sameSigner, archiveCode, installedCode);
         if (verdict == V3Policy.APK_OK) return null;
         if (apk != null) {
             //noinspection ResultOfMethodCallIgnored
@@ -144,9 +155,22 @@ public final class AppUpdater {
      */
     public static File downloadUpdate(Context ctx, String apkUrl,
                                       Progress progress) throws IOException {
+        if (!DOWNLOADING.compareAndSet(false, true)) {
+            throw new IOException(RETRY_MESSAGE);
+        }
+        try {
+            return downloadUpdateLocked(ctx, apkUrl, progress);
+        } finally {
+            DOWNLOADING.set(false);
+        }
+    }
+
+    private static File downloadUpdateLocked(Context ctx, String apkUrl,
+                                      Progress progress) throws IOException {
         if (apkUrl == null
-                || !apkUrl.startsWith("https://github.com/")
-                || !apkUrl.toLowerCase(Locale.US).endsWith(".apk")) {
+                || !apkUrl.startsWith("https://github.com/Edgarftnx00/"
+                        + "navblok/releases/download/")
+                || !apkUrl.endsWith("/NavShieldPro.apk")) {
             throw new IOException(RETRY_MESSAGE);
         }
         File part = new File(ctx.getCacheDir(), "NavShieldPro.apk.part");
@@ -157,11 +181,22 @@ public final class AppUpdater {
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(60000);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "NavShieldPro/4.2.1 (Android)");
+            conn.setRequestProperty("User-Agent", "NavShieldPro/4.3 (Android)");
             if (conn.getResponseCode() != 200) {
                 throw new IOException(RETRY_MESSAGE);
             }
             long total = conn.getContentLengthLong();
+            // Tope duro: un APK de NavShield Pro pesa ~1 MB; nada de
+            // llenar la caché con una descarga gigante o infinita.
+            if (total > 32L * 1024 * 1024) {
+                throw new IOException(RETRY_MESSAGE);
+            }
+            long need = total > 0 ? total + 1024 * 1024 : 4L * 1024 * 1024;
+            if (ctx.getCacheDir().getUsableSpace() < need) {
+                throw new IOException("No hay espacio libre para "
+                        + "descargar la actualización. Libera espacio "
+                        + "y toca Reintentar.");
+            }
             long done = 0;
             int lastPercent = -2;
             try (InputStream in = conn.getInputStream();
@@ -171,6 +206,9 @@ public final class AppUpdater {
                 while ((n = in.read(buf)) > 0) {
                     out.write(buf, 0, n);
                     done += n;
+                    if (done > 32L * 1024 * 1024) {
+                        throw new IOException(RETRY_MESSAGE);
+                    }
                     if (total > 0 && done > total) {
                         throw new IOException(RETRY_MESSAGE);
                     }
@@ -207,12 +245,45 @@ public final class AppUpdater {
         }
     }
 
+    private static java.util.Set<String> signerDigests(PackageInfo info) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        try {
+            Signature[] sigs = null;
+            if (Build.VERSION.SDK_INT >= 28
+                    && info.signingInfo != null) {
+                sigs = info.signingInfo.getApkContentsSigners();
+            } else {
+                sigs = info.signatures;
+            }
+            if (sigs != null) {
+                java.security.MessageDigest md =
+                        java.security.MessageDigest.getInstance("SHA-256");
+                for (Signature s : sigs) {
+                    byte[] digest = md.digest(s.toByteArray());
+                    StringBuilder hex = new StringBuilder();
+                    for (byte b : digest) {
+                        hex.append(String.format(Locale.US, "%02x", b));
+                    }
+                    out.add(hex.toString());
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private static boolean sameSigner(PackageInfo installed,
+                                      PackageInfo archive) {
+        java.util.Set<String> a = signerDigests(installed);
+        java.util.Set<String> b = signerDigests(archive);
+        return !a.isEmpty() && a.equals(b);
+    }
+
     private static String fetch(String url) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);
         conn.setRequestProperty("Accept", "application/vnd.github+json");
-        conn.setRequestProperty("User-Agent", "NavShieldPro/4.2.1 (Android)");
+        conn.setRequestProperty("User-Agent", "NavShieldPro/4.3 (Android)");
         if (conn.getResponseCode() != 200) {
             throw new Exception("HTTP " + conn.getResponseCode());
         }
@@ -223,8 +294,12 @@ public final class AppUpdater {
             int n;
             while ((n = br.read(buf)) > 0) {
                 sb.append(buf, 0, n);
-                if (sb.length() > 512 * 1024) break;
+                if (sb.length() > 512 * 1024) {
+                    throw new Exception("respuesta demasiado grande");
+                }
             }
+        } finally {
+            conn.disconnect();
         }
         return sb.toString();
     }

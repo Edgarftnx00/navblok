@@ -62,7 +62,9 @@ final class BrowserHomePolicy {
         int schemeEnd = url.indexOf("://");
         if (schemeEnd <= 0) return "";
         String scheme = url.substring(0, schemeEnd).toLowerCase(Locale.US);
-        if (!scheme.equals("https") && !scheme.equals("http")) return "";
+        // Solo https: pedir el logo por http filtra qué sitio tienes
+        // guardado a quien vea la red.
+        if (!scheme.equals("https")) return "";
         String rest = url.substring(schemeEnd + 3);
         int slash = rest.indexOf('/');
         String host = slash < 0 ? rest : rest.substring(0, slash);
@@ -109,6 +111,44 @@ final class BrowserHomePolicy {
         }
     }
 
+    /**
+     * URL que se puede enseñar en la barra/tarjetas: solo sitios web
+     * reales. Las páginas internas (inicio, lector, errores) se cargan
+     * con base about:blank y esa dirección NUNCA debe verse: se
+     * devuelve vacío para que se vea el texto guía.
+     */
+    static String displayUrl(String url) {
+        if (url == null) return "";
+        String u = url.trim();
+        if (NetPolicy.browserHost(u) == null) return "";
+        // Nunca enseñar usuario:clave en la barra/capturas, ni
+        // controles bidi/zero-width que disfracen el host visual.
+        int schemeEnd = u.indexOf("://");
+        if (schemeEnd >= 0) {
+            int authStart = schemeEnd + 3;
+            int authEnd = u.length();
+            for (int i = authStart; i < u.length(); i++) {
+                char ch = u.charAt(i);
+                if (ch == '/' || ch == '?' || ch == '#') { authEnd = i; break; }
+            }
+            int at = u.lastIndexOf('@', authEnd - 1);
+            if (at >= authStart) {
+                u = u.substring(0, authStart) + u.substring(at + 1);
+            }
+        }
+        StringBuilder clean = new StringBuilder(u.length());
+        for (int i = 0; i < u.length(); i++) {
+            char ch = u.charAt(i);
+            if (ch < 0x20 || ch == 0x7F
+                    || (ch >= 0x200B && ch <= 0x200F)
+                    || (ch >= 0x202A && ch <= 0x202E)
+                    || (ch >= 0x2066 && ch <= 0x2069)
+                    || ch == 0xFEFF) continue;
+            clean.append(ch);
+        }
+        return clean.toString();
+    }
+
     static String fmt(long n) {
         return String.format(Locale.US, "%,d", Math.max(0, n));
     }
@@ -148,6 +188,9 @@ final class BrowserHomePolicy {
             for (String[] entry : pinned) {
                 if (entry == null || entry.length < 2
                         || shown >= 12) continue;
+                // Un favorito guardado con esquema raro no se pinta
+                // como enlace (javascript:, intent:, data:).
+                if (NetPolicy.browserHost(entry[1]) == null) continue;
                 String title = entry[0] == null || entry[0].trim().isEmpty()
                         ? entry[1] : entry[0].trim();
                 String favicon = faviconUrl(entry[1]);
@@ -172,7 +215,7 @@ final class BrowserHomePolicy {
                 + "<style>"
                 + "*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}"
                 + "body{margin:0;background:#0B0B0E;color:#fff;"
-                + "font-family:sans-serif;padding:26px 18px 34px}"
+                + "font-family:sans-serif;padding:26px 18px 140px}"
                 + ".brand{display:flex;align-items:center;gap:12px;"
                 + "margin:2px 2px 20px}"
                 + ".logo{width:56px;height:56px;border-radius:16px;"
@@ -181,17 +224,17 @@ final class BrowserHomePolicy {
                 + ".wordmark{font-size:25px;font-weight:800;letter-spacing:.2px}"
                 + ".wordmark b{color:#D4AF37}"
                 + ".tagline{color:#B9B9C0;font-size:13px;margin-top:2px}"
-                + ".search{display:flex;align-items:center;gap:10px;"
+                + ".search{display:flex;align-items:center;gap:8px;"
                 + "background:#26262E;border:1px solid #454552;"
-                + "border-radius:999px;padding:6px 8px 6px 20px;"
+                + "border-radius:999px;padding:6px 8px 6px 14px;"
                 + "box-shadow:0 10px 28px rgba(0,0,0,.45)}"
                 + ".search .lens{color:#F2D57E;font-size:19px}"
                 + ".search input{flex:1;min-width:0;background:transparent;"
-                + "border:0;outline:0;color:#fff;font-size:16px;padding:12px 0}"
+                + "border:0;outline:0;color:#fff;font-size:14px;padding:12px 0}"
                 + ".search input::placeholder{color:#9A9AA4}"
                 + ".search button{background:#D4AF37;color:#111;border:0;"
                 + "border-radius:999px;font-size:15px;font-weight:700;"
-                + "padding:12px 18px}"
+                + "padding:12px 14px;flex:none}"
                 + ".card{background:linear-gradient(160deg,#202027,#151519);"
                 + "border:1px solid #34343B;border-radius:28px;"
                 + "padding:20px;margin-top:18px;"
@@ -246,10 +289,11 @@ final class BrowserHomePolicy {
                 + "placeholder='Busca o escribe un sitio'>"
                 + "<button type='submit'>Buscar</button></form>"
                 + (privateMode
-                    ? "<div class='private'><b>Modo privado "
-                      + "encendido.</b> No se guarda historial. Al salir "
-                      + "se borran cookies, caché y datos de esta "
-                      + "sesión.</div>"
+                    ? "<div class='private'><b>Incógnito "
+                      + "encendido.</b> No se guarda historial ni "
+                      + "Registro. Al salir se borran cookies, caché "
+                      + "y datos de esta sesión. Descargas y capturas "
+                      + "que guardes sí quedan en el teléfono.</div>"
                     : "")
                 + "<div class='card'><h2>Sitios top</h2>"
                 + "<div class='grid'>" + sites + "</div></div>"
@@ -274,13 +318,56 @@ final class BrowserHomePolicy {
                 + "Escamilla (@_egxgio)</div>"
                 + "<script>function navshieldGo(f){"
                 + "var s=f.q.value.trim();if(!s)return false;"
+                + "if(/^[a-z][a-z0-9+.-]*:/i.test(s)"
+                + "&&!/^https?:\\/\\//i.test(s))return true;"
                 + "if(/^https?:\\/\\//i.test(s)){location.href=s;"
                 + "return false;}"
+                + "if(s.indexOf('//')===0)s=s.substring(2);"
+                + "var hostPart=s.split('/')[0];"
+                + "if(/^(localhost|127\\.\\d+\\.\\d+\\.\\d+|"
+                + "192\\.168\\.\\d+\\.\\d+|10\\.\\d+\\.\\d+\\.\\d+)"
+                + "(:\\d+)?$/i.test(hostPart))"
+                + "{location.href='http://'+s;return false;}"
                 + "if(s.indexOf(' ')<0&&s.indexOf('.')>0"
-                + "&&s.charAt(0)!='.'"
-                + "&&s.charAt(s.length-1)!='.')"
-                + "{location.href='https://'+s;return false;}"
+                + "&&s.charAt(0)!='.')"
+                + "{var clean=s.replace(/\\.(\\/|$)/,'$1');"
+                + "location.href='https://'+clean;return false;}"
                 + "return true;}</script>"
                 + "</body></html>";
+    }
+
+    // ---------- Atrás/recargar vc39 ----------
+    static final int BACK_NONE = 0;
+    static final int BACK_GO_BACK = 1;
+    static final int BACK_HOME = 2;
+
+    /** Página interna (inicio/lector/error, base about:blank). */
+    static boolean isInternalUrl(String url) {
+        return NetPolicy.browserHost(url) == null;
+    }
+
+    /** Atrás: si el destino sería una página interna vacía
+     *  (about:blank sin contenido al volver), ir a inicio en vez
+     *  de caer en blanco. Estando ya en interna sin historial
+     *  real detrás, quedarse en inicio. */
+    static int backAction(String currentUrl, String previousUrl,
+                          boolean canGoBack) {
+        return backAction(currentUrl, previousUrl, canGoBack, false);
+    }
+
+    static int backAction(String currentUrl, String previousUrl,
+                          boolean canGoBack, boolean atHome) {
+        // Ya en Inicio: Atrás sale, no oscila Inicio <-> página.
+        if (atHome) return BACK_NONE;
+        if (!canGoBack) {
+            return isInternalUrl(currentUrl) ? BACK_HOME : BACK_NONE;
+        }
+        if (isInternalUrl(previousUrl)) return BACK_HOME;
+        return BACK_GO_BACK;
+    }
+
+    /** Recargar en inicio recarga inicio (no about:blank). */
+    static boolean reloadIsHome(String currentUrl) {
+        return isInternalUrl(currentUrl);
     }
 }

@@ -55,15 +55,30 @@ final class V3Policy {
         return m.find() ? m.group(1) : null;
     }
 
-    /** Primera URL de descarga de un .apk en el JSON del release, o null. */
+    /** URL exacta del APK del release de Edgar, o null. No basta
+     *  "un .apk en github.com": debe ser NavShieldPro.apk del repo
+     *  Edgarftnx00/navblok y de la misma versión del tag. */
     static String releaseApkUrl(String json) {
-        if (json == null) return null;
+        return releaseApkUrl(json, releaseTag(json));
+    }
+
+    static String releaseApkUrl(String json, String tag) {
+        if (json == null || tag == null) return null;
+        int[] parts = parseVersion(tag);
+        if (parts.length == 0) return null;
+        StringBuilder clean = new StringBuilder("v");
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) clean.append('.');
+            clean.append(parts[i]);
+        }
+        String prefix = "https://github.com/Edgarftnx00/navblok/"
+                + "releases/download/" + clean + "/";
         Matcher m = Pattern.compile(
                 "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.apk)\"",
                 Pattern.CASE_INSENSITIVE).matcher(json);
         while (m.find()) {
             String url = m.group(1).replace("\\/", "/");
-            if (url.startsWith("https://github.com/")) return url;
+            if (url.equals(prefix + "NavShieldPro.apk")) return url;
         }
         return null;
     }
@@ -71,15 +86,22 @@ final class V3Policy {
     /** Estado UI: 0 sin novedad, 1 descargar APK, 2 abrir release. */
     static int updateUiState(String latest, String current, String apkUrl) {
         if (!isNewer(latest, current)) return 0;
-        return apkUrl != null && apkUrl.startsWith("https://github.com/")
-                && apkUrl.toLowerCase(Locale.US).endsWith(".apk") ? 1 : 2;
+        return apkUrl != null && apkUrl.startsWith(
+                "https://github.com/Edgarftnx00/navblok/releases/download/")
+                && apkUrl.endsWith("/NavShieldPro.apk") ? 1 : 2;
     }
 
     /** URL pública del release, solo con tag de versión válido. */
     static String releasePageUrl(String tag) {
-        if (parseVersion(tag).length == 0) return null;
-        String t = tag.trim().toLowerCase(Locale.US);
-        if (!t.startsWith("v")) t = "v" + t;
+        int[] parts = parseVersion(tag);
+        if (parts.length == 0) return null;
+        // Solo la versión limpia entra a la URL (nada de rutas
+        // inyectadas en el tag).
+        StringBuilder t = new StringBuilder("v");
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) t.append('.');
+            t.append(parts[i]);
+        }
         return "https://github.com/Edgarftnx00/navblok/releases/tag/" + t;
     }
 
@@ -115,14 +137,50 @@ final class V3Policy {
                                   String currentVersion,
                                   boolean samePackage,
                                   boolean archiveParsed) {
+        return apkDownloadVerdict(expectedBytes, actualBytes,
+                archiveVersion, currentVersion, samePackage,
+                archiveParsed, true);
+    }
+
+    /** Igual, exigiendo además la misma firma que la app instalada:
+     *  un APK de otro firmante no llega ni al instalador. */
+    static int apkDownloadVerdict(long expectedBytes, long actualBytes,
+                                  String archiveVersion,
+                                  String currentVersion,
+                                  boolean samePackage,
+                                  boolean archiveParsed,
+                                  boolean sameSigner) {
         if (actualBytes < MIN_APK_BYTES
                 || (expectedBytes > 0 && actualBytes != expectedBytes)) {
             return APK_TRUNCATED;
         }
         if (!archiveParsed) return APK_CORRUPT;
-        if (!samePackage) return APK_WRONG_PACKAGE;
+        if (!samePackage || !sameSigner) return APK_WRONG_PACKAGE;
         if (!isNewer(archiveVersion, currentVersion)) return APK_NOT_NEWER;
         return APK_OK;
+    }
+
+    /** Igual, pero el versionCode manda: un hotfix con el mismo
+     *  versionName y código mayor sí es actualización; nombre mayor
+     *  con código igual/menor no se ofrece al instalador. */
+    static int apkDownloadVerdict(long expectedBytes, long actualBytes,
+                                  String archiveVersion,
+                                  String currentVersion,
+                                  boolean samePackage,
+                                  boolean archiveParsed,
+                                  boolean sameSigner,
+                                  int archiveCode, int installedCode) {
+        if (actualBytes < MIN_APK_BYTES
+                || (expectedBytes > 0 && actualBytes != expectedBytes)) {
+            return APK_TRUNCATED;
+        }
+        if (!archiveParsed) return APK_CORRUPT;
+        if (!samePackage || !sameSigner) return APK_WRONG_PACKAGE;
+        if (archiveCode > 0 && installedCode > 0) {
+            return archiveCode > installedCode ? APK_OK : APK_NOT_NEWER;
+        }
+        return isNewer(archiveVersion, currentVersion)
+                ? APK_OK : APK_NOT_NEWER;
     }
 
     /** Milisegundos hasta la próxima medianoche local (widget, v4.1). */
@@ -137,7 +195,9 @@ final class V3Policy {
 
     /** Revisar actualizaciones como máximo una vez al día en automático. */
     static boolean updateCheckDue(long lastCheckMs, long nowMs) {
-        return lastCheckMs <= 0 || nowMs - lastCheckMs >= 24L * 60 * 60 * 1000;
+        // Reloj movido: una fecha futura no bloquea la revisión.
+        return lastCheckMs <= 0 || lastCheckMs > nowMs
+                || nowMs - lastCheckMs >= 24L * 60 * 60 * 1000;
     }
 
     // ---------- DNS cifrado (DoH) ----------
@@ -149,6 +209,13 @@ final class V3Policy {
             case 2: return "https://9.9.9.9/dns-query";
             default: return null;
         }
+    }
+
+    /** Tras un fallo DoH se espera 5 min antes de reintentar: el
+     *  respaldo DNS normal mantiene internet sin pagar timeouts en
+     *  cada consulta. */
+    static boolean dohRetryAllowed(long lastFailureMs, long nowMs) {
+        return lastFailureMs <= 0 || nowMs - lastFailureMs >= 5L * 60 * 1000;
     }
 
     /** Respuesta DoH válida solo si es DNS, trae el mismo ID y es respuesta. */
@@ -183,7 +250,7 @@ final class V3Policy {
             // casinos, pero sus subdominios de anuncios/rastreo caen
             // por isDrafteaAdDomain() antes que este candado.
             "googlevideo.com", "cdninstagram.com", "google.com.mx",
-            "bbva.com", "banorte.com.mx",
+            "bbva.com", "bbva.com.mx", "banorte.com.mx",
             "draftea.mx", "draftea.com", "draftea.me",
             // v4.1: raíces que faltaban. Ojo: proteger la raíz NO
             // protege sus subdominios de anuncios/rastreo (ver
@@ -354,9 +421,67 @@ final class V3Policy {
     }
 
     /** Agrega al frente sin duplicar URL; recorta al máximo. Devuelve texto guardado. */
+    /** URL guardable sin usuario:clave ni parámetros secretos. */
+    static String sanitizedSavedUrl(String url) {
+        if (url == null) return null;
+        String clean = url.trim();
+        int schemeEnd = clean.indexOf("://");
+        if (schemeEnd >= 0) {
+            // Userinfo solo en la autoridad (antes de / ? #) y con el
+            // ÚLTIMO @: un @ en query/fragmento no cambia el sitio
+            // guardado, y una clave con @ no deja resto guardado.
+            int authStart = schemeEnd + 3;
+            int authEnd = clean.length();
+            for (int i = authStart; i < clean.length(); i++) {
+                char ch = clean.charAt(i);
+                if (ch == '/' || ch == '?' || ch == '#') { authEnd = i; break; }
+            }
+            int at = clean.lastIndexOf('@', authEnd - 1);
+            if (at >= authStart) {
+                clean = clean.substring(0, authStart)
+                        + clean.substring(at + 1);
+            }
+        }
+        if (!isSavableUrl(clean)) return null;
+        int hash = clean.indexOf('#');
+        if (hash >= 0) clean = clean.substring(0, hash);
+        int q = clean.indexOf('?');
+        if (q >= 0) {
+            String base = clean.substring(0, q);
+            StringBuilder kept = new StringBuilder();
+            for (String pair : clean.substring(q + 1).split("&")) {
+                String key = pair.split("=", 2)[0]
+                        .toLowerCase(java.util.Locale.US);
+                if (key.contains("token") || key.contains("key")
+                        || key.contains("auth") || key.contains("session")
+                        || key.contains("password")
+                        || key.contains("secret")
+                        || key.contains("credential")
+                        || key.equals("code") || key.equals("otp")
+                        || key.equals("reset") || key.equals("sig")) {
+                    continue;
+                }
+                if (kept.length() > 0) kept.append('&');
+                kept.append(pair);
+            }
+            clean = kept.length() > 0 ? base + "?" + kept : base;
+        }
+        // Larga de verdad: no guardar truncada (reabriría otra cosa).
+        return clean.length() > 2000 ? null : clean;
+    }
+
+    static boolean hasExactEntry(String stored, String url) {
+        if (url == null) return false;
+        for (String[] e : parseEntries(stored)) {
+            if (e[1].equals(url)) return true;
+        }
+        return false;
+    }
+
     static String addEntry(String stored, String title, String url, int max) {
-        if (!isSavableUrl(url)) return stored == null ? "" : stored;
-        String cleanUrl = cleanField(url, 500);
+        String cleanUrl = sanitizedSavedUrl(url);
+        if (cleanUrl == null) return stored == null ? "" : stored;
+        cleanUrl = cleanField(cleanUrl, 2000);
         String cleanTitle = cleanField(
                 title == null || title.trim().isEmpty()
                         ? NetPolicy.browserHost(url) : title, 80);
@@ -382,7 +507,11 @@ final class V3Policy {
     static List<String[]> parseEntries(String stored) {
         List<String[]> out = new ArrayList<>();
         if (stored == null || stored.isEmpty()) return out;
+        // Tope ante datos corruptos/enormes: historial real <=100,
+        // favoritos <=100; leer MBs en hilo principal congela.
+        if (stored.length() > 400000) stored = stored.substring(0, 400000);
         for (String line : stored.split("\n")) {
+            if (out.size() >= 500) break;
             int tab = line.indexOf('\t');
             if (tab <= 0 || tab >= line.length() - 1) continue;
             String title = line.substring(0, tab).trim();

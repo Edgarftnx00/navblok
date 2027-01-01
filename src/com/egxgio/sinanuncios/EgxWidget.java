@@ -69,11 +69,23 @@ public class EgxWidget extends AppWidgetProvider {
         RemoteViews views = new RemoteViews(ctx.getPackageName(),
                 R.layout.widget_egx);
         boolean on = AdBlockVpnService.running && !AdBlockVpnService.paused;
+        // Estado honesto tras muerte del proceso: deseado guardado,
+        // no solo estáticos (antes decía Apagado estando encendido,
+        // o quedaba el último "Bloqueando" tras actualizar).
+        int restore = NetPolicy.restoreAction(Prefs.desiredState(ctx),
+                Prefs.pauseUntil(ctx), System.currentTimeMillis());
         views.setTextViewText(R.id.widget_estado,
-                AdBlockVpnService.paused ? "En pausa"
+                AdBlockVpnService.paused
+                        || restore == NetPolicy.DESIRED_PAUSED ? "En pausa"
                         : (on ? "Bloqueando"
                         : (Prefs.isWaitingForNetwork(ctx)
-                                ? "Esperando red" : "Apagado")));
+                                ? "Esperando red"
+                                : (restore == NetPolicy.DESIRED_ON
+                                        && Prefs.autoStart(ctx)
+                                        && android.net.VpnService
+                                                .prepare(ctx) == null
+                                        ? "Encendiendo…"
+                                        : "Apagado · toca para encender"))));
         // Fecha al renderizar: si ya pasó medianoche, hoy es 0 y no
         // se arrastra la cifra de ayer. Número completo (NumberFit),
         // sin elipsis, también con 1,000,000+.
@@ -81,7 +93,9 @@ public class EgxWidget extends AppWidgetProvider {
         views.setTextViewText(R.id.widget_contador, counter);
         views.setTextViewTextSize(R.id.widget_contador,
                 TypedValue.COMPLEX_UNIT_SP,
-                NumberFit.widgetTextSizeSp(counter.length()));
+                NumberFit.scaledForFontScale(
+                        NumberFit.widgetTextSizeSp(counter.length()),
+                        ctx.getResources().getConfiguration().fontScale));
         Intent open = new Intent(ctx, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(ctx, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT
@@ -120,17 +134,20 @@ public class EgxWidget extends AppWidgetProvider {
             AlarmManager alarms = (AlarmManager) ctx
                     .getSystemService(Context.ALARM_SERVICE);
             if (alarms == null) return;
-            Calendar now = Calendar.getInstance();
-            long delay = V3Policy.msUntilMidnight(
-                    now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE),
-                    now.get(Calendar.SECOND), now.get(Calendar.MILLISECOND))
-                    + 60_000L; // un minuto después: el día ya cambió
-            long at = System.currentTimeMillis() + delay;
+            // Próxima medianoche con Calendar: días de 23/25 h
+            // (cambio de horario) no se calculan como 24 h fijas.
+            Calendar next = Calendar.getInstance();
+            next.add(Calendar.DAY_OF_YEAR, 1);
+            next.set(Calendar.HOUR_OF_DAY, 0);
+            next.set(Calendar.MINUTE, 1);
+            next.set(Calendar.SECOND, 0);
+            next.set(Calendar.MILLISECOND, 0);
+            long at = next.getTimeInMillis();
             try {
-                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at,
+                alarms.setAndAllowWhileIdle(AlarmManager.RTC, at,
                         midnightIntent(ctx));
             } catch (Exception e) {
-                alarms.set(AlarmManager.RTC_WAKEUP, at, midnightIntent(ctx));
+                alarms.set(AlarmManager.RTC, at, midnightIntent(ctx));
             }
         } catch (Exception ignored) {}
     }

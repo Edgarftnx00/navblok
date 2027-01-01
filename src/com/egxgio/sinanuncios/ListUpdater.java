@@ -66,15 +66,24 @@ public final class ListUpdater {
 
     /** ¿Toca actualización automática semanal? Por modo: que la
      *  ligera se haya actualizado ayer no deja la grande vieja una
-     *  semana más si el completo está encendido. Con espera de 24 h
+     *  semana más si el completo está encendido. Con espera de 6 h
      *  entre intentos automáticos para no descargar en cada
-     *  encendido si falla. */
+     *  encendido si falla (antes 24 h dejaba la lista vieja un día
+     *  entero por un fallo pasajero). */
     public static boolean dueWeekly(Context ctx) {
         long now = System.currentTimeMillis();
         long last = Prefs.lastListUpdate(ctx, Prefs.fullBlockOn(ctx));
+        // Reloj movido al futuro no congela la actualización.
+        if (last > now) last = 0;
         if (last != 0 && now - last < WEEK_MS) return false;
-        return now - Prefs.lastListAttempt(ctx) >= 24L * 60 * 60 * 1000;
+        long attempt = Prefs.lastListAttempt(ctx);
+        if (attempt > now) attempt = 0;
+        return now - attempt >= 6L * 60 * 60 * 1000;
     }
+
+    static final String SOFT_FAILURE =
+            "No se pudo actualizar ahora. Tu lista anterior sigue "
+            + "funcionando y se reintentará solo.";
 
     /** Actualiza en segundo plano; el callback llega en el hilo de trabajo.
      *  Si ya hay una corriendo, el callback se encola y recibe el
@@ -102,10 +111,16 @@ public final class ListUpdater {
                     try {
                         int count = updateNow(app);
                         ok = true;
+                        Prefs.setListRetryCount(app, 0);
+                        Prefs.setLastListError(app, "");
                         msg = "Listo: " + count + " sitios de anuncios en la lista.";
                     } catch (Exception e) {
                         ok = false;
-                        msg = "No se pudo actualizar. Revisa tu internet; la lista anterior sigue funcionando.";
+                        msg = SOFT_FAILURE;
+                        Prefs.setLastListError(app,
+                                e.getClass().getSimpleName() + ": "
+                                        + String.valueOf(e.getMessage()));
+                        UpdateJobService.scheduleRetry(app);
                     }
                     if (runningFull || !Prefs.fullBlockOn(app)) break;
                     // Se encendió el completo mientras corría la
@@ -116,7 +131,8 @@ public final class ListUpdater {
                 // updateNow ya convierte sus fallos en mensaje; esto
                 // solo evita dejar BUSY pegado ante un error raro.
                 ok = false;
-                msg = "No se pudo actualizar. Revisa tu internet; la lista anterior sigue funcionando.";
+                msg = SOFT_FAILURE;
+                UpdateJobService.scheduleRetry(app);
             }
             List<Callback> callbacks = new ArrayList<>();
             if (cb != null) callbacks.add(cb);
@@ -151,18 +167,18 @@ public final class ListUpdater {
             // porque encogería la lista buena de ~645 mil.
             mainTotal = 3;
             try { Set<String> d = downloadWildcard(URL_OISD_BIG);
-                if (NetPolicy.sourceCountsAsOk(d.size())) { domains.addAll(d); sourcesOk++; mainOk++; } } catch (Exception ignored) {}
+                if (NetPolicy.sourceCountsAsOk(d.size(), 20000)) { domains.addAll(d); sourcesOk++; mainOk++; } } catch (Exception ignored) {}
             try { Set<String> d = downloadWildcard(URL_HAGEZI);
-                if (NetPolicy.sourceCountsAsOk(d.size())) { domains.addAll(d); sourcesOk++; mainOk++; } } catch (Exception ignored) {}
+                if (NetPolicy.sourceCountsAsOk(d.size(), 20000)) { domains.addAll(d); sourcesOk++; mainOk++; } } catch (Exception ignored) {}
             try { Set<String> d = downloadAdguard();
-                if (NetPolicy.sourceCountsAsOk(d.size())) { domains.addAll(d); sourcesOk++; mainOk++; } } catch (Exception ignored) {}
+                if (NetPolicy.sourceCountsAsOk(d.size(), 20000)) { domains.addAll(d); sourcesOk++; mainOk++; } } catch (Exception ignored) {}
         } else {
             mainTotal = 1;
             try { Set<String> d = downloadWildcard(URL_OISD);
-                if (NetPolicy.sourceCountsAsOk(d.size())) { domains.addAll(d); sourcesOk++; mainOk++; } } catch (Exception ignored) {}
+                if (NetPolicy.sourceCountsAsOk(d.size(), 20000)) { domains.addAll(d); sourcesOk++; mainOk++; } } catch (Exception ignored) {}
         }
         try { Set<String> d = downloadStevenBlack();
-            if (NetPolicy.sourceCountsAsOk(d.size())) { domains.addAll(d); sourcesOk++; } } catch (Exception ignored) {}
+            if (NetPolicy.sourceCountsAsOk(d.size(), 10000)) { domains.addAll(d); sourcesOk++; } } catch (Exception ignored) {}
         if (sourcesOk == 0) throw new Exception("sin fuentes disponibles");
         // Casinos/apuestas siempre (también en modo normal), pero no
         // cuenta como fuente de anuncios ni entra en la medición de
@@ -189,6 +205,13 @@ public final class ListUpdater {
                 previous, mainOk, mainTotal, maxHistorical, union.size())) {
             throw new Exception("descarga parcial (" + corePruned.size()
                     + "), se conserva la lista anterior");
+        }
+        // Composición: mismo tamaño pero otros dominios no pasa.
+        BlockList.get().load(ctx);
+        if (previous > 0 && !NetPolicy.listCompositionOk(corePruned,
+                BlockList.get().domainsSnapshot())) {
+            throw new Exception("lista distinta a la anterior, "
+                    + "se conserva la buena");
         }
         // Ya aceptada, el casino sí entra al archivo del modo.
         Set<String> withCasino = new HashSet<>(corePruned);
@@ -232,23 +255,38 @@ public final class ListUpdater {
                                     List<String> sorted) throws Exception {
         File tmp = new File(ctx.getFilesDir(), name + ".tmp");
         File dest = new File(ctx.getFilesDir(), name);
+        // Espacio real: la lista completa pesa ~12 MB y el temporal
+        // coexiste con la buena; un fijo de 8 MB dejaba pasar el
+        // chequeo y llenaba el disco a cero a mitad de escritura.
+        if (!NetPolicy.listSpaceOk(ctx.getFilesDir().getUsableSpace(),
+                NetPolicy.estimatedListBytes(sorted))) {
+            throw new Exception("sin espacio para guardar la lista");
+        }
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             for (String d : sorted) {
                 out.write(d.getBytes(StandardCharsets.UTF_8));
                 out.write('\n');
             }
             out.flush();
-        }
-        if (!tmp.renameTo(dest)) {
-            // rename puede fallar entre sistemas de archivos; copiar a mano.
-            try (java.io.InputStream in = new java.io.FileInputStream(tmp);
-                 FileOutputStream out = new FileOutputStream(dest)) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            }
+            try { out.getFD().sync(); } catch (Exception ignored) {}
+        } catch (Exception e) {
+            // Disco lleno a mitad: no dejar temporal de MBs ocupando
+            // justo el espacio que falta.
             //noinspection ResultOfMethodCallIgnored
             tmp.delete();
+            throw e;
+        }
+        if (!tmp.renameTo(dest)) {
+            // Nunca escribir sobre la lista viva: muerte del proceso
+            // a mitad la dejaría truncada. Borrar destino y renombrar;
+            // si aun así falla, queda la embebida (fail-open).
+            //noinspection ResultOfMethodCallIgnored
+            dest.delete();
+            if (!tmp.renameTo(dest)) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                throw new Exception("no se pudo guardar la lista");
+            }
         }
     }
 
@@ -266,10 +304,13 @@ public final class ListUpdater {
                     line = line.trim().toLowerCase(Locale.ROOT);
                     if (line.isEmpty() || line.startsWith("#")) continue;
                     String d = Prefs.normalize(line);
-                    if (d != null && !V3Policy.isProtectedDomain(d)) domains.add(d);
+                    if (d != null && !LearnPolicy.breaksProtectedRoot(d)) domains.add(d);
+                    if (domains.size() > 1200000) {
+                        throw new Exception("lista demasiado grande");
+                    }
                 }
             }
-            if (NetPolicy.sourceCountsAsOk(domains.size() - antes)) ok++;
+            if (NetPolicy.sourceCountsAsOk(domains.size() - antes, 1000)) ok++;
         } catch (Exception ignored) {}
         try {
             int antes = domains.size();
@@ -280,11 +321,14 @@ public final class ListUpdater {
                     if (parts.length >= 2 && (parts[0].equals("0.0.0.0")
                             || parts[0].equals("127.0.0.1"))) {
                         String d = Prefs.normalize(parts[1]);
-                        if (d != null && !V3Policy.isProtectedDomain(d)) domains.add(d);
+                        if (d != null && !LearnPolicy.breaksProtectedRoot(d)) domains.add(d);
+                        if (domains.size() > 1200000) {
+                            throw new Exception("lista demasiado grande");
+                        }
                     }
                 }
             }
-            if (NetPolicy.sourceCountsAsOk(domains.size() - antes)) ok++;
+            if (NetPolicy.sourceCountsAsOk(domains.size() - antes, 1000)) ok++;
         } catch (Exception ignored) {}
         List<String> sorted = new ArrayList<>(prune(domains));
         Collections.sort(sorted);
@@ -303,15 +347,85 @@ public final class ListUpdater {
     }
 
     private static BufferedReader open(String url) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(30000);
-        conn.setRequestProperty("User-Agent", "NavShield Pro/4.0 (Android)");
-        if (conn.getResponseCode() != 200) {
-            throw new Exception("HTTP " + conn.getResponseCode() + " en " + url);
+        String current = url;
+        for (int hop = 0; hop <= 5; hop++) {
+            if (!NetPolicy.listRedirectAllowed(current)) {
+                throw new Exception("fuente no permitida: " + current);
+            }
+            HttpURLConnection conn = (HttpURLConnection)
+                    new URL(current).openConnection();
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(30000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", "NavShield Pro/4.3 (Android)");
+            int code = conn.getResponseCode();
+            if (code >= 300 && code < 400) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null) throw new Exception("redirección sin destino");
+                current = new URL(new URL(current), loc).toString();
+                continue;
+            }
+            if (code != 200) {
+                conn.disconnect();
+                throw new Exception("HTTP " + code + " en " + current);
+            }
+            return new BoundedLineReader(new InputStreamReader(
+                    conn.getInputStream(), StandardCharsets.UTF_8));
         }
-        return new BufferedReader(new InputStreamReader(
-                conn.getInputStream(), StandardCharsets.UTF_8));
+        throw new Exception("demasiadas redirecciones");
+    }
+
+    /**
+     * Lector con topes: una fuente comprometida o rota no puede
+     * tumbar la app con una línea infinita ni una descarga sin fin.
+     * Línea máxima 512 caracteres (un dominio jamás pasa de 253) y
+     * total máximo 80 millones de caracteres por fuente.
+     */
+    private static final class BoundedLineReader extends BufferedReader {
+        private final char[] buf = new char[8192];
+        private int pos = 0;
+        private int len = 0;
+        private long total = 0;
+        private final long deadlineMs =
+                System.currentTimeMillis() + 90000;
+
+        BoundedLineReader(java.io.Reader in) { super(in); }
+
+        private int nextChar() throws java.io.IOException {
+            if (pos >= len) {
+                len = super.read(buf, 0, buf.length);
+                pos = 0;
+                if (len < 0) return -1;
+            }
+            if (++total > 80_000_000L) {
+                throw new java.io.IOException("lista demasiado grande");
+            }
+            if ((total & 8191) == 0
+                    && System.currentTimeMillis() > deadlineMs) {
+                throw new java.io.IOException("descarga demasiado lenta");
+            }
+            return buf[pos++];
+        }
+
+        @Override
+        public String readLine() throws java.io.IOException {
+            StringBuilder sb = new StringBuilder();
+            boolean any = false;
+            boolean overflow = false;
+            int c;
+            while ((c = nextChar()) >= 0) {
+                any = true;
+                if (c == '\n') break;
+                if (c == '\r') continue;
+                if (sb.length() < 512) sb.append((char) c);
+                else overflow = true;
+            }
+            if (!any) return null;
+            // Línea larguísima: se descarta entera, no se recorta a
+            // un dominio falso.
+            return overflow ? "" : sb.toString();
+        }
     }
 
     /** Wildcard "*.dominio" (OISD small/big, HaGeZi Ultimate). */
@@ -323,7 +437,13 @@ public final class ListUpdater {
                 line = line.trim().toLowerCase(Locale.ROOT);
                 if (line.startsWith("*.")) {
                     String d = Prefs.normalize(line.substring(2));
-                    if (d != null) out.add(d);
+                    if (d != null
+                            && !NetPolicy.isPublicSuffixOrSharedHosting(d)) {
+                        out.add(d);
+                    }
+                }
+                if (out.size() > 1200000) {
+                    throw new Exception("lista demasiado grande");
                 }
             }
         }
@@ -342,26 +462,45 @@ public final class ListUpdater {
                 if (parts.length >= 2
                         && (parts[0].equals("0.0.0.0") || parts[0].equals("127.0.0.1"))) {
                     String d = Prefs.normalize(parts[1]);
-                    if (d != null && !d.equals("localhost")) out.add(d);
+                    if (d != null && !d.equals("localhost")
+                            && !NetPolicy.isPublicSuffixOrSharedHosting(d)) {
+                        out.add(d);
+                    }
+                    if (out.size() > 1200000) {
+                        throw new Exception("lista demasiado grande");
+                    }
                 }
             }
         }
         return out;
     }
 
-    /** AdGuard DNS filter: reglas "||dominio^" (solo dominios). */
+    /** AdGuard DNS filter: reglas "||dominio^" de dominio puro.
+     *  Excepciones @@ se respetan; modificadores y reglas con ruta
+     *  se descartan en vez de convertirlas en bloqueo total. */
     static Set<String> downloadAdguard() throws Exception {
         Set<String> out = new HashSet<>();
+        Set<String> exceptions = new HashSet<>();
         try (BufferedReader br = open(URL_ADGUARD)) {
             String line;
             while ((line = br.readLine()) != null) {
-                line = line.trim().toLowerCase(Locale.ROOT);
-                if (!line.startsWith("||")) continue;
-                int cut = line.indexOf('^');
-                if (cut < 3) continue;
-                String d = Prefs.normalize(line.substring(2, cut));
-                if (d != null && d.contains(".")) out.add(d);
+                String ex = NetPolicy.adguardExceptionDomain(line);
+                if (ex != null) {
+                    if (exceptions.size() < 200000) exceptions.add(ex);
+                    continue;
+                }
+                String d = NetPolicy.adguardBlockDomain(line);
+                if (d != null && d.contains(".")
+                        && !NetPolicy.isPublicSuffixOrSharedHosting(d)) {
+                    out.add(d);
+                }
+                if (out.size() > 1200000) {
+                    throw new Exception("lista demasiado grande");
+                }
             }
+        }
+        if (!exceptions.isEmpty()) {
+            out.removeIf(d -> BlockList.matchesSuffix(d, exceptions));
         }
         return out;
     }
